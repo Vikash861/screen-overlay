@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; connect-src http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Overlay</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="titlebar">
+      <button id="btn-chats" title="Chats">☰</button>
+      <span id="chat-title">New chat</span>
+      <span id="status" class="dot" title="Backend status"></span>
+      <button id="btn-meet" title="Start / stop meeting transcript">🎙</button>
+      <button id="btn-new" title="New chat">＋</button>
+      <button id="btn-settings" title="Settings">⚙</button>
+      <button id="btn-hide" title="Hide">—</button>
+      <button id="btn-quit" title="Quit">✕</button>
+    </header>
+
+    <div id="meetbar" class="hidden">
+      <span id="meet-rec" class="rec">●</span>
+      <span id="meet-time"></span>
+      <span id="meet-status"></span>
+      <span id="meet-pending"></span>
+      <button id="meet-sum" title="Summarize the meeting so far">Summarize</button>
+      <button id="meet-stop">Stop</button>
+    </div>
+
+    <div id="docbar" class="hidden"></div>
+
+    <aside id="sidebar" class="hidden">
+      <ul id="chat-list"></ul>
+    </aside>
+
+    <section id="settings" class="hidden">
+      <h3>Settings</h3>
+      <label>Gemini API key
+        <input id="set-key" type="password" placeholder="AIza…" autocomplete="off" />
+      </label>
+      <small>Get one at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></small>
+      <label>Model
+        <input id="set-model" type="text" placeholder="gemini-2.5-flash" />
+      </label>
+      <label>Tavily API key (optional, for web search)
+        <input id="set-tavily" type="password" placeholder="tvly-…" autocomplete="off" />
+      </label>
+      <small>Your keys are saved only on this computer.</small>
+      <div class="row">
+        <button id="set-cancel" type="button">Cancel</button>
+        <button id="set-save" type="button" class="primary">Save</button>
+      </div>
+    </section>
+
+    <main id="messages">
+      <div class="empty">
+        <p>Ask anything.</p>
+        <table class="keys">
+          <tr><td data-key="toggle"></td><td>hide / show</td></tr>
+          <tr><td data-key="focus"></td><td>focus input</td></tr>
+          <tr><td data-key="move"></td><td>move</td></tr>
+          <tr><td data-key="meeting"></td><td>meeting transcript</td></tr>
+          <tr><td data-key="newChat"></td><td>new chat</td></tr>
+          <tr><td data-key="clickThrough"></td><td>click-through</td></tr>
+          <tr><td data-key="opacity"></td><td>opacity</td></tr>
+          <tr><td data-key="quit"></td><td>quit</td></tr>
+        </table>
+      </div>
+    </main>
+
+    <form id="composer">
+      <button id="btn-attach" type="button" title="Attach documents as context (PDF, DOCX, TXT, MD, CSV, images). You can also drag files here.">📎</button>
+      <input id="file-input" type="file" multiple hidden
+             accept=".pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.yaml,.yml,.log,.png,.jpg,.jpeg,.webp,.heic" />
+      <textarea id="input" rows="1" placeholder="Message…  (Enter to send, Shift+Enter newline)"></textarea>
+      <button id="send" type="submit">➤</button>
+    </form>
+  </div>
+  <script src="renderer.js"></script>
+  <script src="meeting.js"></script>
+  <script src="documents.js"></script>
+</body>
+</html>

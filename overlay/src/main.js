@@ -1,0 +1,278 @@
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Tray, Menu, nativeImage, session, desktopCapturer } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+
+const MOVE_STEP = 40;
+const isMac = process.platform === 'darwin';
+
+// Shortcut keys per platform. On macOS, Cmd+Shift+Q is "Log Out" and Cmd+Shift+Arrows
+// select text everywhere, so the Mac set uses Ctrl+Option instead.
+const KEYS = isMac
+  ? {
+      toggle: 'Command+\\', quit: 'Control+Option+Q', focus: 'Control+Option+Space', meeting: 'Control+Option+M',
+      newChat: 'Control+Option+N', clickThrough: 'Control+Option+T',
+      opacityUp: 'Control+Option+=', opacityDown: 'Control+Option+-',
+      up: 'Control+Option+Up', down: 'Control+Option+Down', left: 'Control+Option+Left', right: 'Control+Option+Right',
+    }
+  : {
+      toggle: 'Control+\\', quit: 'Control+Shift+Q', focus: 'Control+Shift+Space', meeting: 'Control+Shift+M',
+      newChat: 'Control+Shift+N', clickThrough: 'Control+Shift+T',
+      opacityUp: 'Control+Shift+=', opacityDown: 'Control+Shift+-',
+      up: 'Control+Shift+Up', down: 'Control+Shift+Down', left: 'Control+Shift+Left', right: 'Control+Shift+Right',
+    };
+
+// Human-readable labels for the UI and tray menu.
+const label = (accel) =>
+  isMac
+    ? accel.replace('Command', '⌘').replace('Control', '⌃').replace('Option', '⌥').replace(/\+/g, '')
+    : accel.replace('Control', 'Ctrl');
+const KEY_LABELS = {
+  toggle: label(KEYS.toggle),
+  quit: label(KEYS.quit),
+  focus: label(KEYS.focus),
+  newChat: label(KEYS.newChat),
+  clickThrough: label(KEYS.clickThrough),
+  meeting: label(KEYS.meeting),
+  opacity: `${label(KEYS.opacityUp)} / ${isMac ? '−' : '-'}`,
+  move: label(KEYS.up).replace(/Up$/, isMac ? '←↑→↓' : 'Arrows'),
+};
+
+let win;
+let tray;
+let clickThrough = false;
+let apiUrl = process.env.OVERLAY_API_URL || '';
+
+// Only one copy of the app at a time; a second launch shows the first.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+app.on('second-instance', () => showWindow(true));
+
+// ---------- settings (stored in %APPDATA%/Screen Overlay/settings.json) ----------
+
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+
+function loadSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function applySettings(s) {
+  // The backend reads these through process.env on every request.
+  const map = { googleApiKey: 'GOOGLE_API_KEY', geminiModel: 'GEMINI_MODEL', tavilyApiKey: 'TAVILY_API_KEY' };
+  for (const [k, env] of Object.entries(map)) {
+    if (s[k]) process.env[env] = s[k];
+    else if (k in s) delete process.env[env];
+  }
+}
+
+function saveSettings(s) {
+  const clean = {
+    googleApiKey: String(s.googleApiKey || '').trim(),
+    geminiModel: String(s.geminiModel || '').trim(),
+    tavilyApiKey: String(s.tavilyApiKey || '').trim(),
+  };
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(clean, null, 2));
+  applySettings(clean);
+  return clean;
+}
+
+// ---------- embedded backend ----------
+
+async function startBackend() {
+  if (apiUrl) return; // using an external backend
+  process.env.DB_PATH = path.join(app.getPath('userData'), 'overlay.db');
+  const serverPath = path.join(__dirname, '..', '..', 'backend', 'src', 'server.js');
+  const { startServer } = await import(pathToFileURL(serverPath).href);
+  const port = await startServer(0); // any free port
+  apiUrl = `http://127.0.0.1:${port}`;
+}
+
+// ---------- window ----------
+
+function createWindow() {
+  const { workArea } = screen.getPrimaryDisplay();
+  const width = 420;
+  const height = 560;
+
+  win = new BrowserWindow({
+    width,
+    height,
+    x: workArea.x + workArea.width - width - 24,
+    y: workArea.y + 24,
+    frame: false,
+    transparent: true,
+    resizable: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,        // not in the taskbar; use the tray icon or shortcuts
+    hasShadow: false,
+    show: false,
+    icon: appIcon(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  // Excluded from screen capture / screen sharing (WDA_EXCLUDEFROMCAPTURE on Windows).
+  win.setContentProtection(true);
+
+  // Stay above full-screen apps too.
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  // Links in answers open in the default browser, not inside the overlay.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  win.once('ready-to-show', () => win.show());
+  win.loadFile(path.join(__dirname, 'index.html'));
+}
+
+function appIcon() {
+  const p = path.join(__dirname, '..', '..', 'build', 'icon.png');
+  return fs.existsSync(p) ? nativeImage.createFromPath(p) : nativeImage.createEmpty();
+}
+
+function showWindow(focus = false) {
+  if (!win) return;
+  win.showInactive();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  if (focus) {
+    if (clickThrough) setClickThrough(false);
+    win.focus();
+    win.webContents.send('focus-input');
+  }
+}
+
+function toggleVisible() {
+  if (!win) return;
+  if (win.isVisible()) win.hide();
+  else showWindow();
+}
+
+function move(dx, dy) {
+  if (!win) return;
+  const [x, y] = win.getPosition();
+  win.setPosition(x + dx, y + dy);
+}
+
+function setClickThrough(on) {
+  clickThrough = on;
+  win.setIgnoreMouseEvents(on, { forward: true });
+  win.webContents.send('click-through', on);
+  updateTrayMenu();
+}
+
+// ---------- tray ----------
+
+function createTray() {
+  tray = new Tray(appIcon().resize({ width: isMac ? 18 : 16, height: isMac ? 18 : 16 }));
+  tray.setToolTip('Screen Overlay');
+  tray.on('click', toggleVisible);
+  updateTrayMenu();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: `Show / Hide  (${KEY_LABELS.toggle})`, click: toggleVisible },
+      { label: `Start / stop meeting transcript  (${KEY_LABELS.meeting})`, click: () => { showWindow(); win.webContents.send('toggle-meeting'); } },
+      { label: `New chat  (${KEY_LABELS.newChat})`, click: () => { showWindow(true); win.webContents.send('new-chat'); } },
+      { label: `Click-through  (${KEY_LABELS.clickThrough})`, type: 'checkbox', checked: clickThrough, click: () => setClickThrough(!clickThrough) },
+      { label: 'Settings…', click: () => { showWindow(true); win.webContents.send('open-settings'); } },
+      { type: 'separator' },
+      {
+        label: isMac ? 'Open at Login' : 'Start with Windows',
+        type: 'checkbox',
+        checked: app.getLoginItemSettings().openAtLogin,
+        click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
+      },
+      { type: 'separator' },
+      { label: `Quit  (${KEY_LABELS.quit})`, click: () => app.quit() },
+    ])
+  );
+}
+
+// ---------- shortcuts ----------
+
+function registerShortcuts() {
+  const shortcuts = {
+    [KEYS.toggle]: toggleVisible,                                  // hide / show
+    [KEYS.quit]: () => app.quit(),                                 // quit
+    [KEYS.up]: () => move(0, -MOVE_STEP),                          // move up
+    [KEYS.down]: () => move(0, MOVE_STEP),                         // move down
+    [KEYS.left]: () => move(-MOVE_STEP, 0),                        // move left
+    [KEYS.right]: () => move(MOVE_STEP, 0),                        // move right
+    [KEYS.focus]: () => showWindow(true),                          // focus the input
+    [KEYS.newChat]: () => win.webContents.send('new-chat'),
+    [KEYS.meeting]: () => win.webContents.send('toggle-meeting'),   // start / stop meeting transcript
+    [KEYS.clickThrough]: () => setClickThrough(!clickThrough),
+    [KEYS.opacityUp]: () => win.webContents.send('opacity', +0.1),
+    [KEYS.opacityDown]: () => win.webContents.send('opacity', -0.1),
+  };
+
+  for (const [accel, fn] of Object.entries(shortcuts)) {
+    if (!globalShortcut.register(accel, fn)) {
+      console.warn(`Shortcut ${accel} is taken by another app`);
+    }
+  }
+}
+
+// ---------- IPC ----------
+
+ipcMain.handle('get-config', () => ({ apiUrl, keys: KEY_LABELS, isMac }));
+ipcMain.handle('get-settings', () => {
+  const s = loadSettings();
+  return { googleApiKey: s.googleApiKey || '', geminiModel: s.geminiModel || '', tavilyApiKey: s.tavilyApiKey || '' };
+});
+ipcMain.handle('save-settings', (_e, s) => saveSettings(s));
+ipcMain.on('hide', () => win && win.hide());
+ipcMain.on('quit', () => app.quit());
+
+// ---------- meeting audio ----------
+
+// The renderer asks for getDisplayMedia() to record the meeting. Answer it without a
+// picker: the primary screen, plus "loopback" = all audio the computer plays (the
+// other participants). Loopback audio is supported on Windows only; elsewhere only
+// the microphone is recorded.
+function setupMeetingAudio() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const [source] = await desktopCapturer.getSources({ types: ['screen'] });
+      callback(process.platform === 'win32' ? { video: source, audio: 'loopback' } : { video: source });
+    } catch (err) {
+      console.error('Display media request failed:', err);
+      callback({});
+    }
+  });
+}
+
+// ---------- lifecycle ----------
+
+app.whenReady().then(async () => {
+  if (isMac) app.dock.hide(); // no Dock icon; use the menu-bar icon and shortcuts
+  else app.setAppUserModelId('com.screenoverlay.app');
+  applySettings(loadSettings());
+  try {
+    await startBackend();
+  } catch (err) {
+    console.error('Backend failed to start:', err);
+  }
+  setupMeetingAudio();
+  createWindow();
+  createTray();
+  registerShortcuts();
+});
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('window-all-closed', () => app.quit());
