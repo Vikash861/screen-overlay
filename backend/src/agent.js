@@ -1,8 +1,12 @@
-// LLM call + tool-calling loop (LangChain + Gemini).
+// LLM call + tool-calling loop (LangChain; Gemini or Groq, each the other's fallback).
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
+import { ChatGroq } from '@langchain/groq';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { config } from './config.js';
+import { GROQ_MAX_INPUT_TOKENS, label, preferredTarget, withModelFallback } from './gemini.js';
 import { TOOLS, TOOLS_BY_NAME } from './tools.js';
+
+const CALL_TIMEOUT_MS = 30000; // per model call; then the next model is tried
 
 const SYSTEM_PROMPT = (today) =>
   'You are a concise, helpful desktop assistant shown in a small overlay window. ' +
@@ -11,21 +15,38 @@ const SYSTEM_PROMPT = (today) =>
   'current or uncertain information, and cite the URLs you used. ' +
   `Today's date is ${today}.`;
 
-let llm = null;
-let llmKey = '';
+const llms = new Map(); // "provider|key|model" -> chat model with tools bound
 
-function getLlm() {
-  if (!config.googleApiKey) throw new Error('Gemini API key is not set. Add it in Settings (⚙).');
-  const key = `${config.googleApiKey}|${config.geminiModel}`;
-  if (!llm || llmKey !== key) {
-    llmKey = key;
-    llm = new ChatGoogleGenerativeAI({
-      model: config.geminiModel,
-      apiKey: config.googleApiKey,
-      temperature: 0.4,
-    }).bindTools(TOOLS);
+function getLlm({ provider, model }) {
+  const apiKey = provider === 'groq' ? config.groqApiKey : config.googleApiKey;
+  const cacheKey = `${provider}|${apiKey}|${model}`;
+  if (!llms.has(cacheKey)) {
+    // maxRetries 0: retrying is done by trying the next model, not by waiting.
+    const llm =
+      provider === 'groq'
+        ? new ChatGroq({ model, apiKey, temperature: 0.4, maxRetries: 0 })
+        : new ChatGoogleGenerativeAI({ model, apiKey, temperature: 0.4, maxRetries: 0 });
+    llms.set(cacheKey, llm.bindTools(TOOLS));
   }
-  return llm;
+  return llms.get(cacheKey);
+}
+
+/** Rough size of a request in tokens (about 4 characters per token). */
+function estimateTokens(msgs) {
+  return Math.ceil(msgs.reduce((n, m) => n + JSON.stringify(m.content ?? '').length, 0) / 4);
+}
+
+/** One LLM call, with a time limit and fallback across models and providers. */
+async function invoke(msgs, used) {
+  // Groq models hold ~131k tokens: skip Groq for requests with large documents.
+  const providers = estimateTokens(msgs) > GROQ_MAX_INPUT_TOKENS ? ['gemini'] : ['gemini', 'groq'];
+  const { result, target, fallback } = await withModelFallback(
+    (t) => getLlm(t).invoke(msgs, { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }),
+    { timeoutMs: CALL_TIMEOUT_MS, what: 'AI', providers }
+  );
+  used.model = label(target);
+  used.fallback = used.fallback || fallback;
+  return result;
 }
 
 /** Gemini may return content as a string or as an array of parts. */
@@ -84,17 +105,17 @@ export function buildHistory(rows, transcriptLines = [], docs = []) {
 
 /**
  * Call the LLM, run the tools it asks for, repeat until it answers.
- * Returns { answer, toolEvents: [{ name, args, output }] }.
+ * Returns { answer, toolEvents: [{ name, args, output }], model, fallback }.
  */
 export async function runAgent(history) {
-  const model = getLlm();
   const msgs = [...history];
   const toolEvents = [];
+  const used = { model: label(preferredTarget()), fallback: false };
 
   for (let round = 0; round <= config.maxToolRounds; round++) {
-    const response = await model.invoke(msgs);
+    const response = await invoke(msgs, used);
     msgs.push(response);
-    if (!response.tool_calls?.length) return { answer: textOf(response), toolEvents };
+    if (!response.tool_calls?.length) return { answer: textOf(response), toolEvents, ...used };
 
     for (const call of response.tool_calls) {
       const t = TOOLS_BY_NAME[call.name];
@@ -110,6 +131,6 @@ export async function runAgent(history) {
   }
 
   // Too many tool rounds: ask for an answer with what it has.
-  const final = await model.invoke([...msgs, new HumanMessage('Answer now using what you have found.')]);
-  return { answer: textOf(final), toolEvents };
+  const final = await invoke([...msgs, new HumanMessage('Answer now using what you have found.')], used);
+  return { answer: textOf(final), toolEvents, ...used };
 }

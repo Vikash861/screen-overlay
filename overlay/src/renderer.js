@@ -36,11 +36,21 @@ let opacity = 1;
 // ---------- API ----------
 
 async function api(path, opts = {}) {
-  const res = await fetch(API + path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...opts,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  // Never wait forever: the backend gives up on a model after 45s and tries others,
+  // so 3 minutes means something is really stuck.
+  const timeoutMs = opts.timeoutMs || 180000;
+  let res;
+  try {
+    res = await fetch(API + path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if (err.name === 'TimeoutError') throw new Error(`No answer after ${Math.round(timeoutMs / 1000)}s. Try again.`);
+    throw new Error(`Can't reach the backend: ${err.message}`);
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch {}
@@ -53,13 +63,52 @@ async function checkHealth() {
   try {
     const h = await api('/health');
     els.status.className = 'dot ' + (h.api_key_set ? 'ok' : 'warn');
-    els.status.title = h.api_key_set ? `Connected · ${h.model}` : 'Gemini API key missing: open Settings';
+    els.status.title = h.api_key_set ? `Connected · ${h.model}` : 'API key missing: open Settings';
+    renderModelBar(h);
     return h;
   } catch {
     els.status.className = 'dot err';
     els.status.title = `Backend not reachable at ${API}`;
   }
 }
+
+// ---------- provider switch (Gemini | Groq) on the home screen ----------
+
+const NAMES = { gemini: 'Gemini', groq: 'Groq' };
+
+function renderModelBar(h) {
+  const other = h.provider === 'groq' ? 'gemini' : 'groq';
+  const keySet = (p) => (p === 'groq' ? h.groq_key_set : h.gemini_key_set);
+  document.querySelectorAll('#modelbar [data-provider]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.provider === h.provider);
+    b.classList.toggle('nokey', !keySet(b.dataset.provider));
+  });
+  const hint = $('model-hint');
+  if (!keySet(h.provider)) {
+    hint.textContent = `${NAMES[h.provider]} key missing: click to add`;
+    hint.className = 'warn';
+  } else if (keySet(other)) {
+    hint.textContent = `${h.model.split(' · ')[1] || ''} · ${NAMES[other]} as backup`;
+    hint.className = '';
+  } else {
+    hint.textContent = `${h.model.split(' · ')[1] || ''} · add a ${NAMES[other]} key for backup`;
+    hint.className = 'muted-link';
+  }
+  hint.dataset.missing = !keySet(h.provider) ? h.provider : keySet(other) ? '' : other;
+}
+
+document.querySelectorAll('#modelbar [data-provider]').forEach((b) => {
+  b.onclick = async () => {
+    await window.overlay.saveSettings({ provider: b.dataset.provider });
+    const h = await checkHealth();
+    if (h && !(b.dataset.provider === 'groq' ? h.groq_key_set : h.gemini_key_set)) openSettings(b.dataset.provider);
+    els.input.focus();
+  };
+});
+$('model-hint').onclick = () => {
+  const missing = $('model-hint').dataset.missing;
+  if (missing) openSettings(missing);
+};
 
 // ---------- minimal, safe Markdown ----------
 
@@ -230,6 +279,13 @@ async function send(text) {
     currentChat = { ...currentChat, ...res.chat };
     els.title.textContent = res.chat.name;
     res.new_messages.filter((m) => m.role !== 'user').forEach(addMessage);
+    if (res.fallback) {
+      const note = document.createElement('div');
+      note.className = 'model-note';
+      note.textContent = `Answered by ${res.model}: your chosen model was unavailable.`;
+      els.messages.appendChild(note);
+      scrollToBottom();
+    }
   } catch (err) {
     thinking.remove();
     addMessage({ role: 'error', content: err.message });
@@ -284,14 +340,17 @@ window.overlay.on('opacity', (delta) => {
 
 const settingsEl = $('settings');
 
-async function openSettings() {
+/** @param {'gemini'|'groq'} [focusProvider] which key field to focus */
+async function openSettings(focusProvider) {
   const s = await window.overlay.getSettings();
   $('set-key').value = s.googleApiKey;
   $('set-model').value = s.geminiModel;
+  $('set-groq-key').value = s.groqApiKey;
+  $('set-groq-model').value = s.groqModel;
   $('set-tavily').value = s.tavilyApiKey;
   els.sidebar.classList.add('hidden');
   settingsEl.classList.remove('hidden');
-  $('set-key').focus();
+  (focusProvider === 'groq' ? $('set-groq-key') : $('set-key')).focus();
 }
 
 function closeSettings() {
@@ -306,6 +365,8 @@ $('set-save').onclick = async () => {
   await window.overlay.saveSettings({
     googleApiKey: $('set-key').value,
     geminiModel: $('set-model').value,
+    groqApiKey: $('set-groq-key').value,
+    groqModel: $('set-groq-model').value,
     tavilyApiKey: $('set-tavily').value,
   });
   closeSettings();

@@ -1,6 +1,7 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { config } from './config.js';
+import { generateContent, poolExhausted } from './gemini.js';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -59,20 +60,18 @@ async function searchDuckDuckGo(query, max) {
  * Google Search via Gemini grounding (uses the same GOOGLE_API_KEY).
  * A separate Gemini call that only searches, so it does not clash with function calling.
  */
-let genai = null;
-let genaiKey = '';
 async function searchGoogleGrounding(query, max) {
   if (!config.googleApiKey) throw new Error('GOOGLE_API_KEY not set');
-  if (!genai || genaiKey !== config.googleApiKey) {
-    const { GoogleGenAI } = await import('@google/genai');
-    genai = new GoogleGenAI({ apiKey: config.googleApiKey });
-    genaiKey = config.googleApiKey;
-  }
-  const res = await genai.models.generateContent({
-    model: config.geminiModel,
-    contents: `Search the web and give a factual, detailed summary answering: ${query}`,
-    config: { tools: [{ googleSearch: {} }], temperature: 0 },
-  });
+  // Every model failed a search in the last 2 minutes (usually the free-tier search
+  // quota): don't wait on them again.
+  if (poolExhausted('search')) throw new Error('Google Search through Gemini is unavailable right now (quota or overload)');
+  const { result: res } = await generateContent(
+    {
+      contents: `Search the web and give a factual, detailed summary answering: ${query}`,
+      config: { tools: [{ googleSearch: {} }], temperature: 0 },
+    },
+    { timeoutMs: 20000, what: 'Web search', pool: 'search' }
+  );
   const meta = res.candidates?.[0]?.groundingMetadata;
   const sources = (meta?.groundingChunks || [])
     .map((c) => c.web)

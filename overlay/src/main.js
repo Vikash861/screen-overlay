@@ -61,25 +61,40 @@ function loadSettings() {
   }
 }
 
+// Setting name -> environment variable the backend reads (on every request).
+const SETTINGS_ENV = {
+  googleApiKey: 'GOOGLE_API_KEY',
+  geminiModel: 'GEMINI_MODEL',
+  groqApiKey: 'GROQ_API_KEY',
+  groqModel: 'GROQ_MODEL',
+  provider: 'LLM_PROVIDER',
+  tavilyApiKey: 'TAVILY_API_KEY',
+};
+
 function applySettings(s) {
-  // The backend reads these through process.env on every request.
-  const map = { googleApiKey: 'GOOGLE_API_KEY', geminiModel: 'GEMINI_MODEL', tavilyApiKey: 'TAVILY_API_KEY' };
-  for (const [k, env] of Object.entries(map)) {
+  for (const [k, env] of Object.entries(SETTINGS_ENV)) {
     if (s[k]) process.env[env] = s[k];
     else if (k in s) delete process.env[env];
   }
 }
 
-function saveSettings(s) {
-  const clean = {
-    googleApiKey: String(s.googleApiKey || '').trim(),
-    geminiModel: String(s.geminiModel || '').trim(),
-    tavilyApiKey: String(s.tavilyApiKey || '').trim(),
-  };
+/** Save only the fields given; keep the others. */
+function saveSettings(changes) {
+  const merged = { ...loadSettings() };
+  for (const k of Object.keys(SETTINGS_ENV)) {
+    if (k in changes) merged[k] = String(changes[k] ?? '').trim();
+  }
+  if (merged.provider !== 'groq') merged.provider = 'gemini';
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(clean, null, 2));
-  applySettings(clean);
-  return clean;
+  fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2));
+  applySettings(merged);
+  return publicSettings(merged);
+}
+
+function publicSettings(s = loadSettings()) {
+  return Object.fromEntries(
+    Object.keys(SETTINGS_ENV).map((k) => [k, k === 'provider' ? (s.provider === 'groq' ? 'groq' : 'gemini') : s[k] || ''])
+  );
 }
 
 // ---------- embedded backend ----------
@@ -144,7 +159,17 @@ function appIcon() {
 
 function showWindow(focus = false) {
   if (!win) return;
-  win.showInactive();
+  if (!win.isVisible()) {
+    // After hide() + show(), Windows keeps the exclude-from-capture flag, but screen
+    // captures then draw the window as a black box. Re-applying the flag after the
+    // window is shown fixes it. Do that while the window is fully transparent, so no
+    // captured frame can ever contain it.
+    win.setOpacity(0);
+    win.showInactive();
+    win.setContentProtection(false);
+    win.setContentProtection(true);
+    win.setOpacity(1);
+  }
   win.setAlwaysOnTop(true, 'screen-saver');
   if (focus) {
     if (clickThrough) setClickThrough(false);
@@ -231,10 +256,7 @@ function registerShortcuts() {
 // ---------- IPC ----------
 
 ipcMain.handle('get-config', () => ({ apiUrl, keys: KEY_LABELS, isMac }));
-ipcMain.handle('get-settings', () => {
-  const s = loadSettings();
-  return { googleApiKey: s.googleApiKey || '', geminiModel: s.geminiModel || '', tavilyApiKey: s.tavilyApiKey || '' };
-});
+ipcMain.handle('get-settings', () => publicSettings());
 ipcMain.handle('save-settings', (_e, s) => saveSettings(s));
 ipcMain.on('hide', () => win && win.hide());
 ipcMain.on('quit', () => app.quit());

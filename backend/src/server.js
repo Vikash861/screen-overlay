@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { chats, documents, messages, transcripts } from './db.js';
 import { ACCEPTED, DocumentError, MAX_CHAT_TOKENS, MAX_FILE_BYTES, estimateTokens, extractText } from './documents.js';
 import { transcribe } from './transcribe.js';
+import { label, preferredTarget } from './gemini.js';
 import { buildHistory, runAgent } from './agent.js';
 
 export const app = express();
@@ -22,7 +23,16 @@ function requireChat(req, res) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, model: config.geminiModel, api_key_set: Boolean(config.googleApiKey) });
+  const preferred = preferredTarget();
+  res.json({
+    ok: true,
+    provider: config.provider,
+    model: label(preferred),
+    gemini_key_set: Boolean(config.googleApiKey),
+    groq_key_set: Boolean(config.groqApiKey),
+    // true if at least one provider can answer chat
+    api_key_set: Boolean(config.googleApiKey || config.groqApiKey),
+  });
 });
 
 // List chats, most recent first
@@ -80,7 +90,7 @@ app.post('/chats/:id/messages', async (req, res) => {
     );
   } catch (err) {
     console.error(err);
-    return res.status(502).json({ detail: `LLM call failed: ${err.message}` });
+    return res.status(502).json({ detail: err.message });
   }
 
   const newMessages = [userMsg];
@@ -90,7 +100,12 @@ app.post('/chats/:id/messages', async (req, res) => {
   newMessages.push(messages.add(chat.id, 'ai', result.answer));
   chats.touch(chat.id);
 
-  res.json({ chat: chats.get(chat.id), new_messages: newMessages });
+  res.json({
+    chat: chats.get(chat.id),
+    new_messages: newMessages,
+    model: result.model,       // the model that answered
+    fallback: result.fallback, // true if the model chosen in Settings was busy
+  });
 });
 
 // Transcribe one audio clip of the meeting and store it.

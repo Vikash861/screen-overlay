@@ -40,6 +40,22 @@ The app has no taskbar button. Use the shortcuts, or the tray icon near the cloc
 
 Drag the window by its title bar. ☰ lists past chats and ⚙ opens Settings.
 
+## AI provider: Gemini or Groq
+
+The **Gemini | Groq** switch above the message box picks which AI answers. The other one
+is the automatic backup: if the chosen provider is busy, rate-limited, too slow (30 s) or
+its key is refused, the app tries its other models, then the other provider. A grey note
+under the answer says when that happened.
+
+| Provider | Default model | Good for |
+|---|---|---|
+| Gemini (key: aistudio.google.com/apikey) | `gemini-flash-latest` | Large documents (1M-token context), scanned PDFs, images, meeting audio |
+| Groq (free key: console.groq.com/keys) | `openai/gpt-oss-120b` | Very fast everyday answers (~131k-token context) |
+
+Requests too large for Groq (big documents) always go to Gemini. Meeting transcription,
+reading scanned PDFs and images, and Google Search use Gemini. Add both keys in ⚙ Settings
+to get the backup.
+
 ## Documents as context
 
 Click 📎 (next to the message box) or drag files onto the overlay to attach them to the

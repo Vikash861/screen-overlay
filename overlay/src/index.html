@@ -41,8 +41,15 @@
         <input id="set-key" type="password" placeholder="AIza…" autocomplete="off" />
       </label>
       <small>Get one at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></small>
-      <label>Model
-        <input id="set-model" type="text" placeholder="gemini-2.5-flash" />
+      <label>Gemini model
+        <input id="set-model" type="text" placeholder="gemini-flash-latest" />
+      </label>
+      <label>Groq API key (fast answers; backup when Gemini is busy)
+        <input id="set-groq-key" type="password" placeholder="gsk_…" autocomplete="off" />
+      </label>
+      <small>Free key at <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a></small>
+      <label>Groq model
+        <input id="set-groq-model" type="text" placeholder="openai/gpt-oss-120b" />
       </label>
       <label>Tavily API key (optional, for web search)
         <input id="set-tavily" type="password" placeholder="tvly-…" autocomplete="off" />
@@ -69,6 +76,14 @@
         </table>
       </div>
     </main>
+
+    <div id="modelbar">
+      <span class="seg" role="radiogroup" aria-label="AI provider">
+        <button type="button" data-provider="gemini" title="Answer with Google Gemini">Gemini</button>
+        <button type="button" data-provider="groq" title="Answer with Groq (fast)">Groq</button>
+      </span>
+      <span id="model-hint"></span>
+    </div>
 
     <form id="composer">
       <button id="btn-attach" type="button" title="Attach documents as context (PDF, DOCX, TXT, MD, CSV, images). You can also drag files here.">📎</button>

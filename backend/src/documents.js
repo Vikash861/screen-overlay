@@ -5,6 +5,7 @@
 //   Scanned PDF / images          -> Gemini reads it (OCR, tables, charts)
 import path from 'node:path';
 import { config } from './config.js';
+import { genaiClient, generateContent } from './gemini.js';
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;   // per file
 export const MAX_CHAT_TOKENS = 300_000;           // all documents in one chat
@@ -57,16 +58,9 @@ export async function extractText(buffer, fileName) {
   throw new DocumentError(`Unsupported file type "${ext || fileName}". Use PDF, DOCX, TXT, MD, CSV or an image.`);
 }
 
-let genai = null;
-let genaiKey = '';
-
 async function geminiRead(buffer, mime, fileName) {
   if (!config.googleApiKey) throw new DocumentError('Reading scanned PDFs and images needs the Gemini API key (Settings ⚙).');
-  if (!genai || genaiKey !== config.googleApiKey) {
-    const { GoogleGenAI } = await import('@google/genai');
-    genai = new GoogleGenAI({ apiKey: config.googleApiKey });
-    genaiKey = config.googleApiKey;
-  }
+  const genai = await genaiClient();
 
   let filePart;
   if (buffer.length <= GEMINI_INLINE_LIMIT) {
@@ -76,8 +70,7 @@ async function geminiRead(buffer, mime, fileName) {
     filePart = { fileData: { mimeType: mime, fileUri: uploaded.uri } };
   }
 
-  const res = await genai.models.generateContent({
-    model: config.geminiModel,
+  const { result: res } = await generateContent({
     contents: [
       {
         role: 'user',
@@ -93,7 +86,7 @@ async function geminiRead(buffer, mime, fileName) {
       },
     ],
     config: { temperature: 0, maxOutputTokens: 65536 },
-  });
+  }, { timeoutMs: 180000, what: 'Reading the document' }); // long documents take a while
   let text = (res.text || '').trim();
   if (res.candidates?.[0]?.finishReason === 'MAX_TOKENS') text += '\n\n[Document truncated: too long to read in full.]';
   return text;
