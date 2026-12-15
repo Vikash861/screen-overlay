@@ -12,8 +12,18 @@ const SYSTEM_PROMPT = (today) =>
   'You are a concise, helpful desktop assistant shown in a small overlay window. ' +
   'Answer directly and keep responses short unless asked for detail. Use Markdown and ' +
   'fenced code blocks where useful. Use the web_search tool when the question needs ' +
-  'current or uncertain information, and cite the URLs you used. ' +
+  'current or uncertain information, and cite the URLs you used. The user may attach ' +
+  'screenshots of their screen: read them carefully and answer about what they show. ' +
   `Today's date is ${today}.`;
+
+// Only the most recent screenshots are sent again with each request (they're large);
+// older ones are mentioned by a placeholder. The AI's earlier answers keep what it saw.
+const MAX_IMAGE_MESSAGES = 3;
+const RECENT_TURNS = 3; // screenshots older than this many question/answer turns aren't resent
+const DEFAULT_IMAGE_PROMPT = 'Look at this screenshot and help me with what it shows.';
+
+const hasImages = (msgs) =>
+  msgs.some((m) => Array.isArray(m.content) && m.content.some((p) => p?.type === 'image_url'));
 
 const llms = new Map(); // "provider|key|model" -> chat model with tools bound
 
@@ -26,6 +36,11 @@ function getLlm({ provider, model }) {
       provider === 'groq'
         ? new ChatGroq({ model, apiKey, temperature: 0.4, maxRetries: 0 })
         : new ChatGoogleGenerativeAI({ model, apiKey, temperature: 0.4, maxRetries: 0 });
+    if (provider === 'gemini') {
+      // LangChain guesses image support from the model name and misses names like
+      // "gemini-flash-latest"; every current Gemini model reads images.
+      Object.defineProperty(llm, '_isMultimodalModel', { get: () => true });
+    }
     llms.set(cacheKey, llm.bindTools(TOOLS));
   }
   return llms.get(cacheKey);
@@ -38,8 +53,17 @@ function estimateTokens(msgs) {
 
 /** One LLM call, with a time limit and fallback across models and providers. */
 async function invoke(msgs, used) {
-  // Groq models hold ~131k tokens: skip Groq for requests with large documents.
-  const providers = estimateTokens(msgs) > GROQ_MAX_INPUT_TOKENS ? ['gemini'] : ['gemini', 'groq'];
+  let providers = ['gemini', 'groq'];
+  if (hasImages(msgs)) {
+    // Groq's models here read text only: screenshots need Gemini.
+    if (!config.googleApiKey) {
+      throw new Error("Reading screenshots needs a Gemini API key (Groq's models can't see images). Add one in Settings.");
+    }
+    providers = ['gemini'];
+  } else if (estimateTokens(msgs) > GROQ_MAX_INPUT_TOKENS) {
+    // Groq models hold ~131k tokens: skip Groq for requests with large documents.
+    providers = ['gemini'];
+  }
   const { result, target, fallback } = await withModelFallback(
     (t) => getLlm(t).invoke(msgs, { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }),
     { timeoutMs: CALL_TIMEOUT_MS, what: 'AI', providers }
@@ -77,7 +101,7 @@ function formatTranscript(lines) {
  * record but are not replayed: the AI answer after them already holds what was learned.
  * A meeting transcript, if any, goes into the system prompt as context.
  */
-export function buildHistory(rows, transcriptLines = [], docs = []) {
+export function buildHistory(rows, transcriptLines = [], docs = [], loadImage = null) {
   let system = SYSTEM_PROMPT(new Date().toISOString().slice(0, 10));
   if (docs.length) {
     system +=
@@ -95,12 +119,37 @@ export function buildHistory(rows, transcriptLines = [], docs = []) {
       'summarize it, or help the user respond. The transcript is automatic and may contain errors.\n\n' +
       '<transcript>\n' + formatTranscript(transcriptLines) + '\n</transcript>';
   }
+  // Which user messages still send their screenshots: those in the last few turns.
+  // (Later questions without new screenshots can then go to Groq again.)
+  const recent = rows.filter((r) => r.role !== 'tool').slice(-RECENT_TURNS * 2);
+  const withShots = recent.filter((r) => r.role === 'user' && r.images?.length);
+  const sendShots = new Set(withShots.slice(-MAX_IMAGE_MESSAGES).map((r) => r.id));
+
   const history = [new SystemMessage(system)];
   for (const row of rows) {
-    if (row.role === 'user') history.push(new HumanMessage(row.content));
+    if (row.role === 'user') history.push(userMessage(row, sendShots.has(row.id) ? loadImage : null));
     else if (row.role === 'ai' && row.content) history.push(new AIMessage(row.content));
   }
   return history;
+}
+
+function userMessage(row, loadImage) {
+  const images = row.images || [];
+  if (!images.length) return new HumanMessage(row.content);
+  const text = row.content.trim() || DEFAULT_IMAGE_PROMPT;
+  const urls = [];
+  if (loadImage) {
+    for (const file of images) {
+      try { urls.push(loadImage(file)); } catch (err) { console.warn('Screenshot missing:', file, err.message); }
+    }
+  }
+  if (!urls.length) {
+    const n = images.length;
+    return new HumanMessage(`${text}\n[${n} screenshot${n > 1 ? 's' : ''} attached earlier, no longer shown]`);
+  }
+  return new HumanMessage({
+    content: [{ type: 'text', text }, ...urls.map((url) => ({ type: 'image_url', image_url: url }))],
+  });
 }
 
 /**

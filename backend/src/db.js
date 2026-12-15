@@ -50,6 +50,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_documents_chat ON documents(chat_id);
 `);
 
+// Screenshots attached to a user message: JSON array of file names (added later, so
+// older databases get the column here).
+if (!db.prepare('PRAGMA table_info(messages)').all().some((c) => c.name === 'images')) {
+  db.exec('ALTER TABLE messages ADD COLUMN images TEXT');
+}
+
 const now = () => new Date().toISOString();
 
 const stmts = {
@@ -78,7 +84,11 @@ const stmts = {
   addMessage: db.prepare(
     'INSERT INTO messages (chat_id, role, content, tool_name, tool_args, created_at) VALUES (?, ?, ?, ?, ?, ?)'
   ),
+  setMessageImages: db.prepare('UPDATE messages SET images = ? WHERE id = ?'),
 };
+
+/** images column (JSON text) -> array of file names */
+const withImages = (row) => row && { ...row, images: row.images ? JSON.parse(row.images) : [] };
 
 export const chats = {
   list: () => stmts.listChats.all(),
@@ -97,10 +107,14 @@ export const chats = {
 };
 
 export const messages = {
-  list: (chatId) => stmts.listMessages.all(chatId),
+  list: (chatId) => stmts.listMessages.all(chatId).map(withImages),
   add(chatId, role, content, toolName = null, toolArgs = null) {
     const { lastInsertRowid } = stmts.addMessage.run(chatId, role, content, toolName, toolArgs, now());
-    return stmts.getMessage.get(lastInsertRowid);
+    return withImages(stmts.getMessage.get(lastInsertRowid));
+  },
+  setImages(id, files) {
+    stmts.setMessageImages.run(files.length ? JSON.stringify(files) : null, id);
+    return withImages(stmts.getMessage.get(id));
   },
 };
 

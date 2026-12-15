@@ -70,23 +70,79 @@ app.patch('/chats/:id', (req, res) => {
 app.delete('/chats/:id', (req, res) => {
   if (!chats.remove(chatId(req))) return res.status(404).json({ detail: 'Chat not found' });
   fs.rmSync(docsDir(chatId(req)), { recursive: true, force: true });
+  fs.rmSync(imagesDir(chatId(req)), { recursive: true, force: true });
   res.status(204).end();
 });
 
-// Send a message: store it, run LLM + tools, store tool responses and the AI response
+// ---------- screenshots attached to messages ----------
+
+const MAX_IMAGES_PER_MESSAGE = 4;
+const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const IMAGE_MIME = Object.fromEntries(Object.entries(IMAGE_TYPES).map(([m, e]) => [e, m]));
+const imagesDir = (id) => path.join(path.dirname(config.dbPath), 'images', String(id));
+
+/** Validate data URLs from the client: [{ mime, buffer }]. Throws on bad input. */
+function parseImages(list) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw new Error('images must be an array');
+  if (list.length > MAX_IMAGES_PER_MESSAGE) throw new Error(`At most ${MAX_IMAGES_PER_MESSAGE} images per message`);
+  return list.map((url) => {
+    const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(url));
+    if (!m) throw new Error('Images must be PNG, JPEG or WebP data URLs');
+    return { mime: m[1], buffer: Buffer.from(m[2], 'base64') };
+  });
+}
+
+/** A stored screenshot as a data URL, for the model. */
+function imageDataUrl(chatIdValue, file) {
+  const ext = path.extname(file).slice(1);
+  const data = fs.readFileSync(path.join(imagesDir(chatIdValue), path.basename(file)));
+  return `data:${IMAGE_MIME[ext] || 'image/jpeg'};base64,${data.toString('base64')}`;
+}
+
+app.get('/chats/:id/images/:file', (req, res) => {
+  const file = String(req.params.file);
+  if (!/^[\w.-]+$/.test(file)) return res.status(400).json({ detail: 'Bad file name' });
+  const full = path.join(imagesDir(chatId(req)), file);
+  if (!fs.existsSync(full)) return res.status(404).json({ detail: 'Image not found' });
+  res.sendFile(full);
+});
+
+// Send a message: store it, run LLM + tools, store tool responses and the AI response.
+// Body: { content, images?: [data URL, …] } (screenshots; content may be empty then)
 app.post('/chats/:id/messages', async (req, res) => {
   const chat = requireChat(req, res);
   if (!chat) return;
   const content = String(req.body?.content ?? '');
-  if (!content.trim()) return res.status(422).json({ detail: 'content is required' });
+  let images;
+  try {
+    images = parseImages(req.body?.images);
+  } catch (err) {
+    return res.status(422).json({ detail: err.message });
+  }
+  if (!content.trim() && !images.length) return res.status(422).json({ detail: 'content is required' });
 
-  const userMsg = messages.add(chat.id, 'user', content);
-  if (chat.name === 'New chat') chats.rename(chat.id, content.trim().split('\n')[0].slice(0, 60));
+  let userMsg = messages.add(chat.id, 'user', content);
+  if (images.length) {
+    const dir = imagesDir(chat.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const files = images.map((img, i) => {
+      const file = `${userMsg.id}-${i + 1}.${IMAGE_TYPES[img.mime]}`;
+      fs.writeFileSync(path.join(dir, file), img.buffer);
+      return file;
+    });
+    userMsg = messages.setImages(userMsg.id, files);
+  }
+  if (chat.name === 'New chat') {
+    chats.rename(chat.id, content.trim().split('\n')[0].slice(0, 60) || 'Screenshot');
+  }
 
   let result;
   try {
     result = await runAgent(
-      buildHistory(messages.list(chat.id), transcripts.list(chat.id), documents.listFull(chat.id))
+      buildHistory(messages.list(chat.id), transcripts.list(chat.id), documents.listFull(chat.id), (file) =>
+        imageDataUrl(chat.id, file)
+      )
     );
   } catch (err) {
     console.error(err);

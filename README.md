@@ -31,14 +31,32 @@ The app has no taskbar button. Use the shortcuts, or the tray icon near the cloc
 |--------------------------|-------------------------------------------|
 | `Ctrl+\`                 | Hide / show                               |
 | `Ctrl+Shift+Space`       | Show and focus the input                  |
+| `Ctrl+Shift+X`           | Screenshot the screen into the chat (`⌃⌥S` on macOS) |
 | `Ctrl+Shift+Arrow keys`  | Move up / down / left / right             |
 | `Ctrl+Shift+N`           | New chat                                  |
 | `Ctrl+Shift+T`           | Click-through on/off (clicks pass to the app below) |
 | `Ctrl+Shift+=` / `-`     | More / less opaque                        |
 | `Ctrl+Shift+Q`           | Quit                                      |
-| `Esc` (in the input)     | Hide                                      |
+| `Esc` (in the input)     | Windows: stop typing in the overlay. macOS: hide |
 
 Drag the window by its title bar. ☰ lists past chats and ⚙ opens Settings.
+
+**The app you're sharing stays active.** Clicking the overlay never activates it, so
+the meeting window doesn't flicker to "inactive". On Windows this holds while you type
+too: click into the message box and the overlay's border turns blue ("typing mode").
+Your keys go to the overlay while the meeting stays the active window. Press `Esc`,
+click anywhere outside the overlay, or use an Alt/Win combo (e.g. `Alt+Tab`) to give
+the keyboard back. On macOS the overlay takes focus while you type.
+
+**Screenshots.** `Ctrl+Shift+X` captures the screen your mouse is on and attaches it
+above the message box; type a question (or just press Enter) and Gemini reads it.
+The overlay itself never appears in the screenshot. You can also paste a copied image
+(e.g. from Snipping Tool) with `Ctrl+V`. Up to 4 per message; ✕ removes one.
+Screenshots need a Gemini key (Groq's models read text only); they're saved next to
+the database and deleted with their chat. On macOS, allow Screen Recording for the app.
+
+The mouse pointer is visible in a screen share, so it never changes shape over the
+overlay (no text cursor, no hand), and the window has no resize edges.
 
 ## AI provider: Gemini or Groq
 

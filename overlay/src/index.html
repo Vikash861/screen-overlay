@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' data:; connect-src http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+        content="default-src 'self'; img-src 'self' data: http://127.0.0.1:*; connect-src http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self'" />
   <title>Overlay</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -68,6 +68,7 @@
           <tr><td data-key="toggle"></td><td>hide / show</td></tr>
           <tr><td data-key="focus"></td><td>focus input</td></tr>
           <tr><td data-key="move"></td><td>move</td></tr>
+          <tr><td data-key="screenshot"></td><td>screenshot to chat</td></tr>
           <tr><td data-key="meeting"></td><td>meeting transcript</td></tr>
           <tr><td data-key="newChat"></td><td>new chat</td></tr>
           <tr><td data-key="clickThrough"></td><td>click-through</td></tr>
@@ -84,6 +85,8 @@
       </span>
       <span id="model-hint"></span>
     </div>
+
+    <div id="shots" class="hidden"></div>
 
     <form id="composer">
       <button id="btn-attach" type="button" title="Attach documents as context (PDF, DOCX, TXT, MD, CSV, images). You can also drag files here.">📎</button>

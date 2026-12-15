@@ -2,6 +2,7 @@ const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Tray, Menu, 
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const keyhook = require('./keyhook');
 
 const MOVE_STEP = 40;
 const isMac = process.platform === 'darwin';
@@ -11,12 +12,14 @@ const isMac = process.platform === 'darwin';
 const KEYS = isMac
   ? {
       toggle: 'Command+\\', quit: 'Control+Option+Q', focus: 'Control+Option+Space', meeting: 'Control+Option+M',
+      screenshot: 'Control+Option+S',
       newChat: 'Control+Option+N', clickThrough: 'Control+Option+T',
       opacityUp: 'Control+Option+=', opacityDown: 'Control+Option+-',
       up: 'Control+Option+Up', down: 'Control+Option+Down', left: 'Control+Option+Left', right: 'Control+Option+Right',
     }
   : {
       toggle: 'Control+\\', quit: 'Control+Shift+Q', focus: 'Control+Shift+Space', meeting: 'Control+Shift+M',
+      screenshot: 'Control+Shift+X', // not Ctrl+Shift+S: that's "Save as" in many apps
       newChat: 'Control+Shift+N', clickThrough: 'Control+Shift+T',
       opacityUp: 'Control+Shift+=', opacityDown: 'Control+Shift+-',
       up: 'Control+Shift+Up', down: 'Control+Shift+Down', left: 'Control+Shift+Left', right: 'Control+Shift+Right',
@@ -34,6 +37,7 @@ const KEY_LABELS = {
   newChat: label(KEYS.newChat),
   clickThrough: label(KEYS.clickThrough),
   meeting: label(KEYS.meeting),
+  screenshot: label(KEYS.screenshot),
   opacity: `${label(KEYS.opacityUp)} / ${isMac ? '−' : '-'}`,
   move: label(KEYS.up).replace(/Up$/, isMac ? '←↑→↓' : 'Arrows'),
 };
@@ -112,8 +116,9 @@ async function startBackend() {
 
 function createWindow() {
   const { workArea } = screen.getPrimaryDisplay();
-  const width = 420;
-  const height = 560;
+  // Fits smaller screens too: never taller/wider than the work area allows.
+  const width = Math.min(480, workArea.width - 48);
+  const height = Math.min(680, workArea.height - 48);
 
   win = new BrowserWindow({
     width,
@@ -122,7 +127,14 @@ function createWindow() {
     y: workArea.y + 24,
     frame: false,
     transparent: true,
-    resizable: true,
+    // No resize borders (no ↔ cursors at the edges), no maximize/minimize.
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    // Clicking the overlay doesn't take focus from the window beneath it (Windows:
+    // WS_EX_NOACTIVATE). The overlay becomes focusable only while you type in it.
+    focusable: false,
     alwaysOnTop: true,
     skipTaskbar: true,        // not in the taskbar; use the tray icon or shortcuts
     hasShadow: false,
@@ -148,8 +160,44 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  win.once('ready-to-show', () => win.show());
+  // When you click back into another app, go back to non-activating.
+  win.on('blur', () => { stopDrag(); win.setFocusable(false); });
+
+  win.on('hide', () => keyhook.stop());
+  keyhook.attach(win, (on) => {
+    if (win && !win.isDestroyed()) win.webContents.send('typing-mode', on);
+  });
+
+  win.once('ready-to-show', () => win.showInactive());
   win.loadFile(path.join(__dirname, 'index.html'));
+}
+
+// You want to type in the overlay. On Windows: typing mode, which takes your keys
+// without activating the overlay, so the app beneath (the meeting) stays active.
+// Elsewhere (or if that's unavailable): give the overlay keyboard focus.
+async function takeFocus() {
+  if (!win) return;
+  if (await keyhook.start()) return;
+  win.setFocusable(true);
+  win.focus();
+}
+
+// ---------- dragging by the title bar ----------
+// Done by hand instead of -webkit-app-region: drag, which makes Windows treat the
+// title bar as a caption (double-click maximizes, right-click opens the system menu).
+let dragOrigin = null; // window position when the drag started
+
+function startDrag() {
+  if (win) dragOrigin = win.getPosition();
+}
+
+function dragTo(dx, dy) {
+  if (!win || !dragOrigin || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  win.setPosition(Math.round(dragOrigin[0] + dx), Math.round(dragOrigin[1] + dy));
+}
+
+function stopDrag() {
+  dragOrigin = null;
 }
 
 function appIcon() {
@@ -173,7 +221,7 @@ function showWindow(focus = false) {
   win.setAlwaysOnTop(true, 'screen-saver');
   if (focus) {
     if (clickThrough) setClickThrough(false);
-    win.focus();
+    takeFocus();
     win.webContents.send('focus-input');
   }
 }
@@ -212,6 +260,7 @@ function updateTrayMenu() {
     Menu.buildFromTemplate([
       { label: `Show / Hide  (${KEY_LABELS.toggle})`, click: toggleVisible },
       { label: `Start / stop meeting transcript  (${KEY_LABELS.meeting})`, click: () => { showWindow(); win.webContents.send('toggle-meeting'); } },
+      { label: `Screenshot to chat  (${KEY_LABELS.screenshot})`, click: takeScreenshot },
       { label: `New chat  (${KEY_LABELS.newChat})`, click: () => { showWindow(true); win.webContents.send('new-chat'); } },
       { label: `Click-through  (${KEY_LABELS.clickThrough})`, type: 'checkbox', checked: clickThrough, click: () => setClickThrough(!clickThrough) },
       { label: 'Settings…', click: () => { showWindow(true); win.webContents.send('open-settings'); } },
@@ -241,6 +290,7 @@ function registerShortcuts() {
     [KEYS.focus]: () => showWindow(true),                          // focus the input
     [KEYS.newChat]: () => win.webContents.send('new-chat'),
     [KEYS.meeting]: () => win.webContents.send('toggle-meeting'),   // start / stop meeting transcript
+    [KEYS.screenshot]: takeScreenshot,                              // screenshot into the chat
     [KEYS.clickThrough]: () => setClickThrough(!clickThrough),
     [KEYS.opacityUp]: () => win.webContents.send('opacity', +0.1),
     [KEYS.opacityDown]: () => win.webContents.send('opacity', -0.1),
@@ -260,6 +310,47 @@ ipcMain.handle('get-settings', () => publicSettings());
 ipcMain.handle('save-settings', (_e, s) => saveSettings(s));
 ipcMain.on('hide', () => win && win.hide());
 ipcMain.on('quit', () => app.quit());
+ipcMain.on('want-focus', () => takeFocus());
+ipcMain.on('drag-start', () => startDrag());
+ipcMain.on('drag-move', (_e, dx, dy) => dragTo(dx, dy));
+ipcMain.on('drag-end', () => stopDrag());
+
+// ---------- screenshot ----------
+
+const SHOT_MAX_WIDTH = 1920; // enough to read text; keeps the request small
+
+// Capture the screen the mouse is on and attach it to the message box. The overlay is
+// excluded from screen capture, so it never appears in its own screenshots.
+let shooting = false;
+async function takeScreenshot() {
+  if (!win || shooting) return;
+  shooting = true;
+  try {
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const sf = display.scaleFactor || 1;
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) },
+    });
+    const source = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+    let image = source && source.thumbnail;
+    if (!image || image.isEmpty()) {
+      throw new Error(isMac
+        ? 'The screenshot came back empty. Allow Screen Recording for Screen Overlay in System Settings → Privacy & Security.'
+        : 'The screenshot came back empty.');
+    }
+    if (image.getSize().width > SHOT_MAX_WIDTH) image = image.resize({ width: SHOT_MAX_WIDTH, quality: 'best' });
+    const dataUrl = 'data:image/jpeg;base64,' + image.toJPEG(85).toString('base64');
+    showWindow(true);
+    win.webContents.send('screenshot', { dataUrl });
+  } catch (err) {
+    console.error('Screenshot failed:', err);
+    showWindow();
+    win.webContents.send('screenshot', { error: err.message });
+  } finally {
+    shooting = false;
+  }
+}
 
 // ---------- meeting audio ----------
 
@@ -296,5 +387,5 @@ app.whenReady().then(async () => {
   registerShortcuts();
 });
 
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { keyhook.stop(); globalShortcut.unregisterAll(); });
 app.on('window-all-closed', () => app.quit());

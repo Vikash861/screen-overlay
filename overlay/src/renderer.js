@@ -180,6 +180,19 @@ function addMessage(m) {
     node.className = `msg ${m.role}`;
     if (m.role === 'ai') node.innerHTML = renderMarkdown(m.content);
     else node.textContent = m.content;
+    // Screenshots: local data URLs while sending, stored files when reopening a chat.
+    const srcs = m.imageUrls || (m.images || []).map((f) => `${API}/chats/${m.chat_id}/images/${encodeURIComponent(f)}`);
+    if (srcs.length) {
+      const box = document.createElement('div');
+      box.className = 'msg-shots';
+      for (const src of srcs) {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = 'screenshot';
+        box.appendChild(img);
+      }
+      node.appendChild(box);
+    }
   }
   els.messages.appendChild(node);
   scrollToBottom();
@@ -264,17 +277,19 @@ function newChat() {
 }
 
 async function send(text) {
-  if (busy || !text.trim()) return;
+  const images = pendingShots.slice();
+  if (busy || (!text.trim() && !images.length)) return;
   busy = true;
   els.send.disabled = true;
+  clearShots();
 
-  addMessage({ role: 'user', content: text });
+  addMessage({ role: 'user', content: text, imageUrls: images });
   const thinking = addMessage({ role: 'ai', content: '' });
   thinking.innerHTML = '<span class="thinking">Thinking…</span>';
 
   try {
     await ensureChat();
-    const res = await api(`/chats/${currentChat.id}/messages`, { method: 'POST', body: { content: text } });
+    const res = await api(`/chats/${currentChat.id}/messages`, { method: 'POST', body: { content: text, images } });
     thinking.remove();
     currentChat = { ...currentChat, ...res.chat };
     els.title.textContent = res.chat.name;
@@ -289,6 +304,7 @@ async function send(text) {
   } catch (err) {
     thinking.remove();
     addMessage({ role: 'error', content: err.message });
+    if (images.length && !pendingShots.length) { pendingShots = images; renderShots(); } // try again
   } finally {
     busy = false;
     els.send.disabled = false;
@@ -315,9 +331,81 @@ els.input.addEventListener('keydown', (e) => {
 els.form.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = els.input.value;
+  if (busy || (!text.trim() && !pendingShots.length)) return;
   els.input.value = '';
   autosize();
   send(text);
+});
+
+// ---------- screenshots ----------
+// The screenshot shortcut (or pasting an image) attaches it above the message box;
+// it is sent with your next message.
+
+const MAX_SHOTS = 4;
+const shotsEl = $('shots');
+let pendingShots = []; // data URLs
+
+function renderShots() {
+  shotsEl.innerHTML = '';
+  shotsEl.classList.toggle('hidden', !pendingShots.length);
+  pendingShots.forEach((src, i) => {
+    const item = document.createElement('span');
+    item.className = 'shot';
+    item.innerHTML = '<img alt="screenshot"><button type="button" title="Remove">✕</button>';
+    item.querySelector('img').src = src;
+    item.querySelector('button').onclick = () => { pendingShots.splice(i, 1); renderShots(); };
+    shotsEl.appendChild(item);
+  });
+  els.input.placeholder = pendingShots.length
+    ? 'Ask about the screenshot… (Enter to send)'
+    : 'Message…  (Enter to send, Shift+Enter newline)';
+}
+
+function addShot(dataUrl) {
+  if (pendingShots.length >= MAX_SHOTS) pendingShots.shift(); // keep the newest
+  pendingShots.push(dataUrl);
+  renderShots();
+}
+
+function clearShots() {
+  pendingShots = [];
+  renderShots();
+}
+
+/** Any image -> JPEG data URL, at most 1920 px wide (keeps requests small). */
+function shrinkImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1920 / img.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => reject(new Error('Could not read that image'));
+    img.src = src;
+  });
+}
+
+window.overlay.on('screenshot', ({ dataUrl, error }) => {
+  if (error) return addMessage({ role: 'error', content: `Screenshot failed: ${error}` });
+  addShot(dataUrl);
+  els.input.focus();
+});
+
+// Paste an image (e.g. copied from Snipping Tool) into the message box.
+els.input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return; // plain text: normal paste
+  e.preventDefault();
+  for (const file of files) {
+    const reader = new FileReader();
+    reader.onload = () => shrinkImage(reader.result).then(addShot)
+      .catch((err) => addMessage({ role: 'error', content: err.message }));
+    reader.readAsDataURL(file);
+  }
 });
 
 $('btn-new').onclick = newChat;
@@ -328,7 +416,54 @@ $('btn-chats').onclick = () => {
   if (!els.sidebar.classList.contains('hidden')) loadChatList();
 };
 
-window.overlay.on('focus-input', () => els.input.focus());
+// ---------- focus & dragging ----------
+// The window doesn't take focus when clicked (so the app beneath stays active).
+// Clicking into a text field starts "typing mode": on Windows your keys go to the
+// overlay while the app beneath stays the active window. Esc or a click outside ends it.
+let lastField = null;
+let typing = false;
+const FIELD = 'textarea, input:not([type=file]):not([type=checkbox]):not([type=radio]), select, [contenteditable]';
+document.addEventListener('mousedown', (e) => {
+  const field = e.target.closest(FIELD);
+  if (field) {
+    lastField = field;
+    window.overlay.wantFocus();
+  } else if (typing && e.target.closest('button, summary, a, label, li')) {
+    e.preventDefault(); // clicking a button keeps the caret in the text field
+  }
+}, true);
+window.addEventListener('focus', () => {
+  if (lastField && document.activeElement !== lastField) lastField.focus();
+});
+window.overlay.on('typing-mode', (on) => {
+  typing = on;
+  els.app.classList.toggle('typing', on);
+  if (on) {
+    const f = lastField && lastField.isConnected && lastField.offsetParent ? lastField : els.input;
+    f.focus();
+  } else if (document.activeElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
+});
+
+// Drag the window by its title bar (not by its buttons).
+const titlebar = $('titlebar');
+let drag = null;
+titlebar.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest('button')) return;
+  drag = { x: e.screenX, y: e.screenY, id: e.pointerId };
+  titlebar.setPointerCapture(e.pointerId);
+  window.overlay.dragStart();
+});
+titlebar.addEventListener('pointermove', (e) => {
+  if (drag && e.pointerId === drag.id) window.overlay.dragMove(e.screenX - drag.x, e.screenY - drag.y);
+});
+const endDrag = () => { if (drag) { drag = null; window.overlay.dragEnd(); } };
+titlebar.addEventListener('pointerup', endDrag);
+titlebar.addEventListener('lostpointercapture', endDrag);
+titlebar.addEventListener('dblclick', (e) => e.preventDefault());
+
+window.overlay.on('focus-input', () => { lastField = els.input; els.input.focus(); });
 window.overlay.on('new-chat', newChat);
 window.overlay.on('click-through', (on) => els.app.classList.toggle('click-through', on));
 window.overlay.on('opacity', (delta) => {

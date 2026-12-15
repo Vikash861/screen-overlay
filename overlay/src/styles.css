@@ -9,6 +9,10 @@
 
 * { box-sizing: border-box; }
 
+/* The mouse pointer is visible in a screen share even though the overlay isn't, so
+   it must never change shape over the overlay (no I-beam, no hand). */
+*, *::before, *::after { cursor: default !important; }
+
 html, body {
   margin: 0;
   height: 100%;
@@ -36,10 +40,8 @@ html, body {
   gap: 4px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--border);
-  -webkit-app-region: drag;           /* drag the window by its title bar */
-  user-select: none;
+  user-select: none;                  /* dragged by hand: see renderer.js */
 }
-#titlebar button { -webkit-app-region: no-drag; }
 #chat-title {
   flex: 1;
   overflow: hidden;
@@ -147,6 +149,22 @@ details.tool pre { white-space: pre-wrap; max-height: 180px; overflow-y: auto; m
   outline: none;
 }
 #input:focus { border-color: var(--accent); }
+/* screenshots waiting to be sent, above the message box */
+#shots { display: flex; gap: 6px; padding: 8px 8px 0; flex-wrap: wrap; }
+#shots.hidden { display: none; }
+#shots .shot { position: relative; }
+#shots img { height: 54px; max-width: 110px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); display: block; }
+#shots button {
+  position: absolute; top: -6px; right: -6px; padding: 0; width: 18px; height: 18px;
+  border-radius: 50%; background: #2a2a33; border: 1px solid var(--border); font-size: 10px; line-height: 16px;
+}
+/* screenshots in a sent message */
+.msg-shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-shots:first-child { margin-top: 0; }
+.msg-shots img { max-width: 100%; max-height: 180px; border-radius: 6px; display: block; }
+
+/* typing mode: your keys go to the overlay (Esc or a click outside to leave) */
+#app.typing { border-color: rgba(124, 140, 255, 0.55); }
 #send { color: var(--accent); font-size: 15px; }
 
 ::-webkit-scrollbar { width: 6px; }
