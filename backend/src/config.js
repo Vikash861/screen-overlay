@@ -18,6 +18,10 @@ export const config = {
   get tavilyApiKey() { return process.env.TAVILY_API_KEY || ''; },
   get groqApiKey() { return process.env.GROQ_API_KEY || ''; },
   get groqModel() { return process.env.GROQ_MODEL || 'openai/gpt-oss-120b'; },
-  /** Which provider answers chat first: 'gemini' or 'groq'. The other one is the fallback. */
-  get provider() { return process.env.LLM_PROVIDER === 'groq' ? 'groq' : 'gemini'; },
+  // Its own variable name, so a key set on this computer for other tools
+  // (ANTHROPIC_API_KEY) is never picked up and billed without being asked.
+  get claudeApiKey() { return process.env.CLAUDE_API_KEY || ''; },
+  get claudeModel() { return process.env.CLAUDE_MODEL || 'claude-opus-5-5'; },
+  /** Which provider answers chat first: 'gemini', 'groq' or 'claude'. The others are fallbacks. */
+  get provider() { return ['groq', 'claude'].includes(process.env.LLM_PROVIDER) ? process.env.LLM_PROVIDER : 'gemini'; },
 };

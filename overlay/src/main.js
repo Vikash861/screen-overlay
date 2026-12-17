@@ -71,9 +71,13 @@ const SETTINGS_ENV = {
   geminiModel: 'GEMINI_MODEL',
   groqApiKey: 'GROQ_API_KEY',
   groqModel: 'GROQ_MODEL',
+  claudeApiKey: 'CLAUDE_API_KEY',
+  claudeModel: 'CLAUDE_MODEL',
   provider: 'LLM_PROVIDER',
   tavilyApiKey: 'TAVILY_API_KEY',
 };
+
+const PROVIDERS = ['gemini', 'groq', 'claude'];
 
 function applySettings(s) {
   for (const [k, env] of Object.entries(SETTINGS_ENV)) {
@@ -88,7 +92,7 @@ function saveSettings(changes) {
   for (const k of Object.keys(SETTINGS_ENV)) {
     if (k in changes) merged[k] = String(changes[k] ?? '').trim();
   }
-  if (merged.provider !== 'groq') merged.provider = 'gemini';
+  merged.provider = PROVIDERS.includes(merged.provider) ? merged.provider : 'gemini';
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2));
   applySettings(merged);
@@ -97,7 +101,7 @@ function saveSettings(changes) {
 
 function publicSettings(s = loadSettings()) {
   return Object.fromEntries(
-    Object.keys(SETTINGS_ENV).map((k) => [k, k === 'provider' ? (s.provider === 'groq' ? 'groq' : 'gemini') : s[k] || ''])
+    Object.keys(SETTINGS_ENV).map((k) => [k, k === 'provider' ? (PROVIDERS.includes(s.provider) ? s.provider : 'gemini') : s[k] || ''])
   );
 }
 

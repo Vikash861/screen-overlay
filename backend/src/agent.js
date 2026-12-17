@@ -1,12 +1,15 @@
-// LLM call + tool-calling loop (LangChain; Gemini or Groq, each the other's fallback).
+// LLM call + tool-calling loop. Gemini and Groq through LangChain, Claude through the
+// Anthropic SDK (claude.js); each is the others' fallback.
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatGroq } from '@langchain/groq';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import { config } from './config.js';
 import { GROQ_MAX_INPUT_TOKENS, label, preferredTarget, withModelFallback } from './gemini.js';
 import { TOOLS, TOOLS_BY_NAME } from './tools.js';
+import { invokeClaude } from './claude.js';
 
 const CALL_TIMEOUT_MS = 30000; // per model call; then the next model is tried
+const CLAUDE_CALL_TIMEOUT_MS = 60000;
 
 const SYSTEM_PROMPT = (today) =>
   'You are a concise, helpful desktop assistant shown in a small overlay window. ' +
@@ -53,20 +56,28 @@ function estimateTokens(msgs) {
 
 /** One LLM call, with a time limit and fallback across models and providers. */
 async function invoke(msgs, used) {
-  let providers = ['gemini', 'groq'];
+  let providers = ['gemini', 'groq', 'claude'];
   if (hasImages(msgs)) {
-    // Groq's models here read text only: screenshots need Gemini.
-    if (!config.googleApiKey) {
-      throw new Error("Reading screenshots needs a Gemini API key (Groq's models can't see images). Add one in Settings.");
+    // Groq's models here read text only: screenshots need Gemini or Claude.
+    if (!config.googleApiKey && !config.claudeApiKey) {
+      throw new Error("Reading screenshots needs a Gemini or Claude API key (Groq's models can't see images). Add one in Settings.");
     }
-    providers = ['gemini'];
+    providers = ['gemini', 'claude'];
   } else if (estimateTokens(msgs) > GROQ_MAX_INPUT_TOKENS) {
     // Groq models hold ~131k tokens: skip Groq for requests with large documents.
-    providers = ['gemini'];
+    providers = ['gemini', 'claude'];
   }
   const { result, target, fallback } = await withModelFallback(
-    (t) => getLlm(t).invoke(msgs, { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }),
-    { timeoutMs: CALL_TIMEOUT_MS, what: 'AI', providers }
+    (t, ms) =>
+      t.provider === 'claude'
+        ? invokeClaude(msgs, { model: t.model, tools: TOOLS, signal: AbortSignal.timeout(ms) })
+        : getLlm(t).invoke(msgs, { signal: AbortSignal.timeout(ms) }),
+    {
+      // Claude thinks before answering, so it gets a little longer.
+      timeoutFor: (t) => (t.provider === 'claude' ? CLAUDE_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS),
+      what: 'AI',
+      providers,
+    }
   );
   used.model = label(target);
   used.fallback = used.fallback || fallback;

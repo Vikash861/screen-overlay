@@ -30,8 +30,9 @@ app.get('/health', (_req, res) => {
     model: label(preferred),
     gemini_key_set: Boolean(config.googleApiKey),
     groq_key_set: Boolean(config.groqApiKey),
+    claude_key_set: Boolean(config.claudeApiKey),
     // true if at least one provider can answer chat
-    api_key_set: Boolean(config.googleApiKey || config.groqApiKey),
+    api_key_set: Boolean(config.googleApiKey || config.groqApiKey || config.claudeApiKey),
   });
 });
 

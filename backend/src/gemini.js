@@ -1,4 +1,4 @@
-// Model selection with time limits and fallback, across providers (Gemini and Groq).
+// Model selection with time limits and fallback, across providers (Gemini, Groq, Claude).
 // When a model is overloaded (503), rate-limited (429), retired (404), too small for the
 // request (413) or not answering, the next one is tried: first other models of the
 // chosen provider, then the other provider.
@@ -17,15 +17,20 @@ const groqTargets = () =>
   config.groqApiKey
     ? [...new Set([config.groqModel, ...GROQ_FALLBACKS].filter(Boolean))].map((model) => ({ provider: 'groq', model }))
     : [];
+const claudeTargets = () => (config.claudeApiKey ? [{ provider: 'claude', model: config.claudeModel }] : []);
+
+const TARGETS = { gemini: geminiTargets, groq: groqTargets, claude: claudeTargets };
+// Backup order when the chosen provider fails: free tiers first, the paid one (Claude) last.
+const BACKUP_ORDER = ['gemini', 'groq', 'claude'];
 
 /** The model the user chose: first model of the chosen provider. */
 export function preferredTarget() {
-  return config.provider === 'groq'
-    ? { provider: 'groq', model: config.groqModel }
-    : { provider: 'gemini', model: config.geminiModel };
+  const model = { gemini: config.geminiModel, groq: config.groqModel, claude: config.claudeModel }[config.provider];
+  return { provider: config.provider, model };
 }
 
-export const label = (t) => `${t.provider === 'groq' ? 'Groq' : 'Gemini'} · ${t.model}`;
+const NAMES = { gemini: 'Gemini', groq: 'Groq', claude: 'Claude' };
+export const label = (t) => `${NAMES[t.provider] || t.provider} · ${t.model}`;
 
 // A model that just failed is skipped for a while, so the next requests go straight to
 // one that works instead of waiting on it again. Kept per "pool": web search has its own
@@ -41,12 +46,9 @@ const key = (pool, t) => `${pool}|${t.provider}:${t.model}`;
  * @param {string} [o.pool]          cool-down pool
  * @param {string[]} [o.providers]   allowed providers (e.g. only 'gemini' for audio/PDF)
  */
-export function modelChain({ pool = 'general', providers = ['gemini', 'groq'] } = {}) {
-  const gem = geminiTargets();
-  const groq = groqTargets();
-  const all = (config.provider === 'groq' ? [...groq, ...gem] : [...gem, ...groq]).filter((t) =>
-    providers.includes(t.provider)
-  );
+export function modelChain({ pool = 'general', providers = ['gemini', 'groq', 'claude'] } = {}) {
+  const order = [config.provider, ...BACKUP_ORDER.filter((p) => p !== config.provider)];
+  const all = order.flatMap((p) => TARGETS[p]()).filter((t) => providers.includes(t.provider));
   const now = Date.now();
   const ready = all.filter((t) => !(coolingUntil.get(key(pool, t)) > now));
   // Cooling models only as a last resort, the one that worked most recently first.
@@ -66,7 +68,7 @@ export function poolExhausted(pool, providers = ['gemini']) {
 /** Errors worth trying another model for. Key or request problems are not. */
 export function isRetryable(err) {
   const status = Number(err?.status ?? err?.code ?? err?.response?.status);
-  if ([404, 408, 413, 429, 500, 502, 503, 504].includes(status)) return true;
+  if ([404, 408, 413, 429, 500, 502, 503, 504, 529].includes(status)) return true; // 529: Claude overloaded
   const msg = String(err?.message ?? err);
   return /timed out|timeout|aborted|high demand|overloaded|over capacity|unavailable|resource.?exhausted|rate.?limit|no longer available|decommissioned|not found|too large|context.?length|maximum context|fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|\b(413|429|500|502|503|504)\b/i.test(msg);
 }
@@ -90,13 +92,14 @@ export function withTimeout(promise, ms, what) {
  * target = { provider, model }.
  * Returns { result, target, fallback } where fallback is true if the chosen model was not used.
  */
-export async function withModelFallback(fn, { timeoutMs = 30000, what = 'AI', pool = 'general', providers } = {}) {
+export async function withModelFallback(fn, { timeoutMs = 30000, timeoutFor, what = 'AI', pool = 'general', providers } = {}) {
   const chain = modelChain({ pool, providers });
   if (!chain.length) {
+    const names = (providers || BACKUP_ORDER).map((p) => NAMES[p]);
     throw new Error(
-      providers && !providers.includes('groq')
-        ? 'This needs the Gemini API key. Add it in Settings (⚙).'
-        : 'No API key set. Add a Gemini or Groq key in Settings (⚙).'
+      names.length === 1
+        ? `This needs the ${names[0]} API key. Add it in Settings (⚙).`
+        : `No API key set. Add a ${names.slice(0, -1).join(', ')} or ${names.at(-1)} key in Settings (⚙).`
     );
   }
   const preferred = preferredTarget();
@@ -105,7 +108,8 @@ export async function withModelFallback(fn, { timeoutMs = 30000, what = 'AI', po
   for (const target of chain) {
     if (badKey.has(target.provider)) continue;
     try {
-      const result = await withTimeout(Promise.resolve().then(() => fn(target)), timeoutMs, `${what} (${label(target)})`);
+      const ms = timeoutFor ? timeoutFor(target) : timeoutMs;
+      const result = await withTimeout(Promise.resolve().then(() => fn(target, ms)), ms, `${what} (${label(target)})`);
       coolingUntil.delete(key(pool, target));
       lastOk.set(key(pool, target), Date.now());
       const fallback = target.provider !== preferred.provider || target.model !== preferred.model;

@@ -79,6 +79,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@google/genai": "^3.7.0",
     "@langchain/core": "^1.5.2",
     "@langchain/google-genai": "^2.3.8",

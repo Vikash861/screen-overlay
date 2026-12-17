@@ -52,27 +52,37 @@ the keyboard back. On macOS the overlay takes focus while you type.
 above the message box; type a question (or just press Enter) and Gemini reads it.
 The overlay itself never appears in the screenshot. You can also paste a copied image
 (e.g. from Snipping Tool) with `Ctrl+V`. Up to 4 per message; ✕ removes one.
-Screenshots need a Gemini key (Groq's models read text only); they're saved next to
+Screenshots need a Gemini or Claude key (Groq's models read text only); they're saved next to
 the database and deleted with their chat. On macOS, allow Screen Recording for the app.
 
 The mouse pointer is visible in a screen share, so it never changes shape over the
 overlay (no text cursor, no hand), and the window has no resize edges.
 
-## AI provider: Gemini or Groq
+## AI provider: Gemini, Groq or Claude
 
-The **Gemini | Groq** switch above the message box picks which AI answers. The other one
-is the automatic backup: if the chosen provider is busy, rate-limited, too slow (30 s) or
-its key is refused, the app tries its other models, then the other provider. A grey note
+The **Gemini | Groq | Claude** switch above the message box picks which AI answers. The
+others with a key are the automatic backup: if the chosen provider is busy,
+rate-limited, too slow (30 s; 60 s for Claude) or its key is refused, the app tries its
+other models, then the other providers (free tiers first, Claude last). A grey note
 under the answer says when that happened.
 
 | Provider | Default model | Good for |
 |---|---|---|
 | Gemini (key: aistudio.google.com/apikey) | `gemini-flash-latest` | Large documents (1M-token context), scanned PDFs, images, meeting audio |
 | Groq (free key: console.groq.com/keys) | `openai/gpt-oss-120b` | Very fast everyday answers (~131k-token context) |
+| Claude (paid key: platform.claude.com/settings/keys) | `claude-opus-5-5` | Strongest answers and reasoning; reads screenshots; 1M-token context |
 
-Requests too large for Groq (big documents) always go to Gemini. Meeting transcription,
-reading scanned PDFs and images, and Google Search use Gemini. Add both keys in ⚙ Settings
-to get the backup.
+Requests too large for Groq (big documents) go to Gemini or Claude, and so do
+screenshots. Meeting transcription, reading scanned PDFs and Google Search use Gemini.
+Add more than one key in ⚙ Settings to get the backup.
+
+Claude is called through the official Anthropic SDK (`backend/src/claude.js`) at low
+effort, for quick answers. If Claude's safety checks decline a request, the API retries
+it on a suitable fallback model in the same call (server-side fallbacks). Claude is
+billed per token by Anthropic ($4 / $20 per million input / output tokens for
+Claude Opus 5.5); you can put another Claude model in Settings. The key is read from
+`CLAUDE_API_KEY` (not `ANTHROPIC_API_KEY`), so a key set on this computer for other
+tools is never used without you adding it here.
 
 ## Documents as context
 
@@ -93,19 +103,24 @@ Text is extracted once, at upload. Limits: 50 MB per file and 300k tokens (rough
 pages) of documents per chat. Documents belong to one chat; start a new chat for a new
 meeting. Remove a document with ✕ on its chip. Old `.doc` files: save as DOCX or PDF.
 
-## Meeting transcript
+## Meeting speech to text
 
-Click 🎙 (or press `Ctrl+Shift+M`) to start recording a meeting, and again to stop.
+Click 🎙 (or press `Ctrl+Shift+M`) to start listening, and again to stop.
 Nothing is recorded until you do.
 
 - **You:** your microphone.
 - **Others:** everything your computer plays, which includes everyone else in the
   Meet, Zoom or Teams call.
 
-Every 15 seconds each clip that contains speech is transcribed by Gemini and appears in
-the chat. Silent clips are skipped. While it records, ask questions about the meeting
-("what did they say about the deadline?") or click **Summarize** for key points,
-decisions and action items. The transcript is saved with the chat.
+Whoever speaks, their words go into the **message box** about a second after they
+finish a sentence (a short pause), added after whatever is already there. Edit it if you
+like and press Enter to send it to the AI. Silence is never sent, very short bits
+("yeah", "ok") wait for a longer pause, and a long monologue is cut every 15 seconds.
+Speech is transcribed by Gemini (Gemini key needed).
+
+Everything said is also saved with the chat as the meeting transcript, so the AI knows
+the context ("what did they say about the deadline?") and **Summarize** gives key
+points, decisions and action items.
 
 Tips:
 - **Use headphones.** Through speakers, your microphone also picks up the other people,

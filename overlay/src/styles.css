@@ -201,7 +201,8 @@ button.primary { background: var(--accent); color: #fff; padding: 4px 14px; }
 button.primary:hover { background: #6676ff; color: #fff; }
 
 /* ---------- meeting transcript ---------- */
-#btn-meet.recording { color: #f87171; }
+#btn-meet.recording, #btn-mic.recording { color: #f87171; }
+#btn-mic.recording { background: rgba(248, 113, 113, 0.15); }
 #meetbar {
   display: flex;
   align-items: center;

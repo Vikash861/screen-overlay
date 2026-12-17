@@ -72,36 +72,39 @@ async function checkHealth() {
   }
 }
 
-// ---------- provider switch (Gemini | Groq) on the home screen ----------
+// ---------- provider switch (Gemini | Groq | Claude) on the home screen ----------
 
-const NAMES = { gemini: 'Gemini', groq: 'Groq' };
+const NAMES = { gemini: 'Gemini', groq: 'Groq', claude: 'Claude' };
+const keySet = (h, p) => Boolean(h && h[`${p}_key_set`]);
 
 function renderModelBar(h) {
-  const other = h.provider === 'groq' ? 'gemini' : 'groq';
-  const keySet = (p) => (p === 'groq' ? h.groq_key_set : h.gemini_key_set);
+  // Backups, in the order the backend tries them (free tiers first).
+  const others = ['gemini', 'groq', 'claude'].filter((p) => p !== h.provider);
+  const backups = others.filter((p) => keySet(h, p));
   document.querySelectorAll('#modelbar [data-provider]').forEach((b) => {
     b.classList.toggle('active', b.dataset.provider === h.provider);
-    b.classList.toggle('nokey', !keySet(b.dataset.provider));
+    b.classList.toggle('nokey', !keySet(h, b.dataset.provider));
   });
   const hint = $('model-hint');
-  if (!keySet(h.provider)) {
+  const model = h.model.split(' · ')[1] || '';
+  if (!keySet(h, h.provider)) {
     hint.textContent = `${NAMES[h.provider]} key missing: click to add`;
     hint.className = 'warn';
-  } else if (keySet(other)) {
-    hint.textContent = `${h.model.split(' · ')[1] || ''} · ${NAMES[other]} as backup`;
+  } else if (backups.length) {
+    hint.textContent = `${model} · ${backups.map((p) => NAMES[p]).join(', ')} as backup`;
     hint.className = '';
   } else {
-    hint.textContent = `${h.model.split(' · ')[1] || ''} · add a ${NAMES[other]} key for backup`;
+    hint.textContent = `${model} · add a ${NAMES[others[0]]} key for backup`;
     hint.className = 'muted-link';
   }
-  hint.dataset.missing = !keySet(h.provider) ? h.provider : keySet(other) ? '' : other;
+  hint.dataset.missing = !keySet(h, h.provider) ? h.provider : backups.length ? '' : others[0];
 }
 
 document.querySelectorAll('#modelbar [data-provider]').forEach((b) => {
   b.onclick = async () => {
     await window.overlay.saveSettings({ provider: b.dataset.provider });
     const h = await checkHealth();
-    if (h && !(b.dataset.provider === 'groq' ? h.groq_key_set : h.gemini_key_set)) openSettings(b.dataset.provider);
+    if (h && !keySet(h, b.dataset.provider)) openSettings(b.dataset.provider);
     els.input.focus();
   };
 });
@@ -356,9 +359,12 @@ function renderShots() {
     item.querySelector('button').onclick = () => { pendingShots.splice(i, 1); renderShots(); };
     shotsEl.appendChild(item);
   });
+  const listening = typeof meeting !== 'undefined' && meeting.active;
   els.input.placeholder = pendingShots.length
     ? 'Ask about the screenshot… (Enter to send)'
-    : 'Message…  (Enter to send, Shift+Enter newline)';
+    : listening
+      ? 'Listening… what anyone says appears here (Enter to send)'
+      : 'Message…  (Enter to send, Shift+Enter newline)';
 }
 
 function addShot(dataUrl) {
@@ -475,17 +481,21 @@ window.overlay.on('opacity', (delta) => {
 
 const settingsEl = $('settings');
 
-/** @param {'gemini'|'groq'} [focusProvider] which key field to focus */
+/** @param {'gemini'|'groq'|'claude'} [focusProvider] which key field to focus */
 async function openSettings(focusProvider) {
   const s = await window.overlay.getSettings();
   $('set-key').value = s.googleApiKey;
   $('set-model').value = s.geminiModel;
   $('set-groq-key').value = s.groqApiKey;
   $('set-groq-model').value = s.groqModel;
+  $('set-claude-key').value = s.claudeApiKey;
+  $('set-claude-model').value = s.claudeModel;
   $('set-tavily').value = s.tavilyApiKey;
   els.sidebar.classList.add('hidden');
   settingsEl.classList.remove('hidden');
-  (focusProvider === 'groq' ? $('set-groq-key') : $('set-key')).focus();
+  const field = { groq: 'set-groq-key', claude: 'set-claude-key' }[focusProvider] || 'set-key';
+  $(field).focus();
+  $(field).scrollIntoView({ block: 'center' });
 }
 
 function closeSettings() {
@@ -502,6 +512,8 @@ $('set-save').onclick = async () => {
     geminiModel: $('set-model').value,
     groqApiKey: $('set-groq-key').value,
     groqModel: $('set-groq-model').value,
+    claudeApiKey: $('set-claude-key').value,
+    claudeModel: $('set-claude-model').value,
     tavilyApiKey: $('set-tavily').value,
   });
   closeSettings();

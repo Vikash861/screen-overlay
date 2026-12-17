@@ -51,6 +51,13 @@
       <label>Groq model
         <input id="set-groq-model" type="text" placeholder="openai/gpt-oss-120b" />
       </label>
+      <label>Claude API key (Anthropic, paid)
+        <input id="set-claude-key" type="password" placeholder="sk-ant-…" autocomplete="off" />
+      </label>
+      <small>Create one at <a href="https://platform.claude.com/settings/keys" target="_blank">platform.claude.com</a></small>
+      <label>Claude model
+        <input id="set-claude-model" type="text" placeholder="claude-opus-5-5" />
+      </label>
       <label>Tavily API key (optional, for web search)
         <input id="set-tavily" type="password" placeholder="tvly-…" autocomplete="off" />
       </label>
@@ -82,6 +89,7 @@
       <span class="seg" role="radiogroup" aria-label="AI provider">
         <button type="button" data-provider="gemini" title="Answer with Google Gemini">Gemini</button>
         <button type="button" data-provider="groq" title="Answer with Groq (fast)">Groq</button>
+        <button type="button" data-provider="claude" title="Answer with Claude (Anthropic)">Claude</button>
       </span>
       <span id="model-hint"></span>
     </div>
@@ -93,6 +101,7 @@
       <input id="file-input" type="file" multiple hidden
              accept=".pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.yaml,.yml,.log,.png,.jpg,.jpeg,.webp,.heic" />
       <textarea id="input" rows="1" placeholder="Message…  (Enter to send, Shift+Enter newline)"></textarea>
+      <button id="btn-mic" type="button" title="Listen to the meeting: what anyone says is typed into the message box">🎙</button>
       <button id="send" type="submit">➤</button>
     </form>
   </div>

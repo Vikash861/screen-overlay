@@ -1,12 +1,19 @@
-// Meeting transcript: records your microphone ("you") and the computer's audio output
-// ("others": everyone else in the call), cuts it into short clips, and sends clips that
-// contain speech to the backend for transcription.
+// Meeting speech to text: records your microphone ("you") and the computer's audio output
+// ("others": everyone else in the call). Each time someone finishes a sentence (a short
+// pause), that bit of audio is transcribed and its text is added to the message box,
+// ready to send or edit. The lines are also saved as the chat's meeting transcript, so
+// the AI knows what was said and "Summarize" works.
 //
-// Uses globals from renderer.js: api, currentChat, addMessage, send, ensureChat, els.
+// Uses globals from renderer.js: api, currentChat, addMessage, send, ensureChat, els, autosize.
 
 const SAMPLE_RATE = 16000;     // 16 kHz mono is plenty for speech and keeps uploads small
-const SEGMENT_MS = 15000;      // clip length
-const SPEECH_RMS = 0.012;      // a clip is sent only if some part of it is louder than this
+const SPEECH_RMS = 0.012;      // louder than this counts as speech
+const PAUSE_MS = 700;          // this much quiet after speech ends a sentence: send it
+const LONG_PAUSE_MS = 1500;    // ...or this much, for very short bits of speech
+const MIN_CLIP_MS = 2500;
+const MAX_CLIP_MS = 15000;     // long monologues are cut here anyway
+const PREROLL_CHUNKS = 2;      // keep ~0.5 s before speech starts, so the first word isn't cut
+const CHUNK_MS = (4096 / SAMPLE_RATE) * 1000;
 
 const meeting = {
   active: false,
@@ -29,10 +36,18 @@ class SpeakerTrack {
     this.proc = ctx.createScriptProcessor(4096, 1, 1);
     this.proc.onaudioprocess = (e) => {
       const data = e.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(data));
       let sum = 0;
       for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-      this.peak = Math.max(this.peak, Math.sqrt(sum / data.length));
+      const rms = Math.sqrt(sum / data.length);
+      if (rms >= SPEECH_RMS) {
+        if (!this.speaking) this.startedAt = new Date();
+        this.speaking = true;
+        this.lastVoice = Date.now();
+      }
+      this.chunks.push(new Float32Array(data));
+      // Nobody talking: keep only a short lead-in instead of piling up silence.
+      if (!this.speaking && this.chunks.length > PREROLL_CHUNKS) this.chunks.shift();
+      this.peak = Math.max(this.peak, rms);
     };
     this.source.connect(this.proc);
     this.proc.connect(ctx.destination); // needed for processing to run; outputs silence
@@ -41,7 +56,19 @@ class SpeakerTrack {
   reset() {
     this.chunks = [];
     this.peak = 0;
+    this.speaking = false;
+    this.lastVoice = 0;
     this.startedAt = new Date();
+  }
+
+  /** A sentence is finished (pause after speech) or the clip got too long. */
+  ready() {
+    if (!this.speaking) return false;
+    const quiet = Date.now() - this.lastVoice;
+    const length = this.chunks.length * CHUNK_MS;
+    if (length >= MAX_CLIP_MS) return true;
+    // Short bits ("yeah", "ok") wait for more words or a longer pause: fewer requests.
+    return length >= MIN_CLIP_MS ? quiet >= PAUSE_MS : quiet >= LONG_PAUSE_MS;
   }
 
   /** Take what was recorded so far. */
@@ -86,28 +113,60 @@ function toBase64(bytes) {
   return btoa(bin);
 }
 
+// Clips are transcribed in parallel but their text goes into the message box in the
+// order they were spoken.
+let nextSeq = 0;
+let nextToShow = 0;
+const done = new Map(); // seq -> text ('' for nothing)
+
+function showInOrder(seq, text) {
+  done.set(seq, text);
+  while (done.has(nextToShow)) {
+    const t = done.get(nextToShow);
+    done.delete(nextToShow);
+    nextToShow++;
+    if (t) appendToInput(t);
+  }
+}
+
+/** Add spoken text at the end of the message box, without moving your caret. */
+function appendToInput(text) {
+  const input = els.input;
+  const end = input.value.length;
+  const sep = end && !/\s$/.test(input.value) ? ' ' : '';
+  input.setRangeText(sep + text.trim(), end, end, 'preserve');
+  autosize();
+  input.scrollTop = input.scrollHeight;
+}
+
 async function uploadClip(speaker, clip) {
   if (!clip.chunks.length || clip.peak < SPEECH_RMS) return; // silence: skip
+  const seq = nextSeq++;
   const audio = toBase64(encodeWav(clip.chunks, SAMPLE_RATE));
   const chatId = meeting.chatId;
   meeting.pending++;
   updateMeetBar();
+  let text = '';
   try {
     const res = await api(`/chats/${chatId}/transcribe`, {
       method: 'POST',
       body: { speaker, audio, started_at: clip.startedAt.toISOString() },
     });
-    if (res.transcript && currentChat && currentChat.id === chatId) addTranscript(res.transcript);
+    if (res.transcript && currentChat && currentChat.id === chatId) text = res.transcript.text;
   } catch (err) {
     setMeetStatus(`⚠ ${err.message}`);
   } finally {
+    showInOrder(seq, text);
     meeting.pending--;
     updateMeetBar();
   }
 }
 
-function flushAll() {
-  for (const t of meeting.tracks) uploadClip(t.speaker, t.take());
+/** Send each finished sentence; with all = true, whatever is left (on stop). */
+function flushTracks(all = false) {
+  for (const t of meeting.tracks) {
+    if (all ? t.speaking : t.ready()) uploadClip(t.speaker, t.take());
+  }
 }
 
 // ---------- start / stop ----------
@@ -167,12 +226,13 @@ async function startMeeting() {
     tracks: sources.map(([speaker, stream]) => new SpeakerTrack(speaker, stream, ctx)),
     startedAt: Date.now(),
   });
-  meeting.timer = setInterval(flushAll, SEGMENT_MS);
+  meeting.timer = setInterval(flushTracks, 200);
   meeting.clock = setInterval(updateMeetBar, 1000);
 
   const names = sources.map(([s]) => (s === 'you' ? 'you' : 'others')).join(' + ');
   setMeetStatus(`Listening to ${names}`);
   els.btnMeet.classList.add('recording');
+  showListening(true);
   updateMeetBar();
 }
 
@@ -180,12 +240,13 @@ function stopMeeting() {
   if (!meeting.active) return;
   clearInterval(meeting.timer);
   clearInterval(meeting.clock);
-  flushAll(); // send the last partial clip
+  flushTracks(true); // send the last sentence
   meeting.tracks.forEach((t) => t.disconnect());
   meeting.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()));
   meeting.ctx.close();
   Object.assign(meeting, { active: false, tracks: [], streams: [], ctx: null });
   els.btnMeet.classList.remove('recording');
+  showListening(false);
   setMeetStatus('Stopped');
   updateMeetBar();
 }
@@ -226,6 +287,17 @@ function addTranscript(t) {
 }
 
 els.btnMeet.onclick = toggleMeeting;
+document.getElementById('btn-mic').onclick = toggleMeeting;
+
+/** Mic button next to the message box and its placeholder follow the listening state. */
+function showListening(on) {
+  document.getElementById('btn-mic').classList.toggle('recording', on);
+  if (!pendingShots.length) {
+    els.input.placeholder = on
+      ? 'Listening… what anyone says appears here (Enter to send)'
+      : 'Message…  (Enter to send, Shift+Enter newline)';
+  }
+}
 els.meetStop.onclick = () => {
   if (meeting.active) stopMeeting();
   else els.meetbar.classList.add('hidden');
