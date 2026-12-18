@@ -16,6 +16,7 @@
       <button id="btn-meet" title="Start / stop meeting transcript">🎙</button>
       <button id="btn-new" title="New chat">＋</button>
       <button id="btn-settings" title="Settings">⚙</button>
+      <button id="btn-resize" title="Resize: drag the corner handle, then click here again">⤡</button>
       <button id="btn-hide" title="Hide">—</button>
       <button id="btn-quit" title="Quit">✕</button>
     </header>
@@ -75,6 +76,7 @@
           <tr><td data-key="toggle"></td><td>hide / show</td></tr>
           <tr><td data-key="focus"></td><td>focus input</td></tr>
           <tr><td data-key="move"></td><td>move</td></tr>
+          <tr><td data-key="scroll"></td><td>scroll the chat</td></tr>
           <tr><td data-key="screenshot"></td><td>screenshot to chat</td></tr>
           <tr><td data-key="meeting"></td><td>meeting transcript</td></tr>
           <tr><td data-key="newChat"></td><td>new chat</td></tr>
@@ -104,6 +106,11 @@
       <button id="btn-mic" type="button" title="Listen to the meeting: what anyone says is typed into the message box">🎙</button>
       <button id="send" type="submit">➤</button>
     </form>
+    <div id="resize-bar">
+      <span>Drag the corner ◢ to resize</span>
+      <button id="resize-done" type="button">Done</button>
+    </div>
+    <div id="resize-grip" title="Drag to resize"></div>
   </div>
   <script src="renderer.js"></script>
   <script src="meeting.js"></script>

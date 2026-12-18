@@ -16,6 +16,7 @@ const KEYS = isMac
       newChat: 'Control+Option+N', clickThrough: 'Control+Option+T',
       opacityUp: 'Control+Option+=', opacityDown: 'Control+Option+-',
       up: 'Control+Option+Up', down: 'Control+Option+Down', left: 'Control+Option+Left', right: 'Control+Option+Right',
+      scrollUp: 'Control+Option+PageUp', scrollDown: 'Control+Option+PageDown',
     }
   : {
       toggle: 'Control+\\', quit: 'Control+Shift+Q', focus: 'Control+Shift+Space', meeting: 'Control+Shift+M',
@@ -23,6 +24,7 @@ const KEYS = isMac
       newChat: 'Control+Shift+N', clickThrough: 'Control+Shift+T',
       opacityUp: 'Control+Shift+=', opacityDown: 'Control+Shift+-',
       up: 'Control+Shift+Up', down: 'Control+Shift+Down', left: 'Control+Shift+Left', right: 'Control+Shift+Right',
+      scrollUp: 'Control+Shift+PageUp', scrollDown: 'Control+Shift+PageDown',
     };
 
 // Human-readable labels for the UI and tray menu.
@@ -40,6 +42,7 @@ const KEY_LABELS = {
   screenshot: label(KEYS.screenshot),
   opacity: `${label(KEYS.opacityUp)} / ${isMac ? '−' : '-'}`,
   move: label(KEYS.up).replace(/Up$/, isMac ? '←↑→↓' : 'Arrows'),
+  scroll: `${label(KEYS.scrollUp)} / PageDown`,
 };
 
 let win;
@@ -120,9 +123,10 @@ async function startBackend() {
 
 function createWindow() {
   const { workArea } = screen.getPrimaryDisplay();
-  // Fits smaller screens too: never taller/wider than the work area allows.
-  const width = Math.min(480, workArea.width - 48);
-  const height = Math.min(680, workArea.height - 48);
+  // The size you last chose with ⤡, else the default; never bigger than the screen.
+  const saved = loadSettings().windowSize || {};
+  const width = Math.min(Math.max(Number(saved.width) || 480, 320), workArea.width - 48);
+  const height = Math.min(Math.max(Number(saved.height) || 680, 360), workArea.height - 48);
 
   win = new BrowserWindow({
     width,
@@ -202,6 +206,38 @@ function dragTo(dx, dy) {
 
 function stopDrag() {
   dragOrigin = null;
+}
+
+// ---------- resizing (only with the ⤡ button: the window has no resize edges) ----------
+const MIN_SIZE = { width: 320, height: 360 };
+let resizeOrigin = null; // bounds when the resize started
+
+function startResize() {
+  if (win) resizeOrigin = win.getBounds();
+}
+
+function resizeTo(dx, dy) {
+  if (!win || !resizeOrigin || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  const { workArea } = screen.getDisplayMatching(resizeOrigin);
+  const maxW = workArea.x + workArea.width - resizeOrigin.x;   // keep it on screen
+  const maxH = workArea.y + workArea.height - resizeOrigin.y;
+  win.setBounds({
+    x: resizeOrigin.x,
+    y: resizeOrigin.y,
+    width: Math.round(Math.max(MIN_SIZE.width, Math.min(maxW, resizeOrigin.width + dx))),
+    height: Math.round(Math.max(MIN_SIZE.height, Math.min(maxH, resizeOrigin.height + dy))),
+  });
+}
+
+function stopResize() {
+  if (!resizeOrigin || !win) return;
+  resizeOrigin = null;
+  // Remember the size for next time.
+  const { width, height } = win.getBounds();
+  const s = loadSettings();
+  s.windowSize = { width, height };
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
 }
 
 function appIcon() {
@@ -298,6 +334,9 @@ function registerShortcuts() {
     [KEYS.clickThrough]: () => setClickThrough(!clickThrough),
     [KEYS.opacityUp]: () => win.webContents.send('opacity', +0.1),
     [KEYS.opacityDown]: () => win.webContents.send('opacity', -0.1),
+    // Scroll the conversation without clicking into the overlay.
+    [KEYS.scrollUp]: () => { showWindow(); win.webContents.send('scroll', -1); },
+    [KEYS.scrollDown]: () => { showWindow(); win.webContents.send('scroll', 1); },
   };
 
   for (const [accel, fn] of Object.entries(shortcuts)) {
@@ -318,6 +357,9 @@ ipcMain.on('want-focus', () => takeFocus());
 ipcMain.on('drag-start', () => startDrag());
 ipcMain.on('drag-move', (_e, dx, dy) => dragTo(dx, dy));
 ipcMain.on('drag-end', () => stopDrag());
+ipcMain.on('resize-start', () => startResize());
+ipcMain.on('resize-move', (_e, dx, dy) => resizeTo(dx, dy));
+ipcMain.on('resize-end', () => stopResize());
 
 // ---------- screenshot ----------
 

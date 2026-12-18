@@ -33,13 +33,16 @@ The app has no taskbar button. Use the shortcuts, or the tray icon near the cloc
 | `Ctrl+Shift+Space`       | Show and focus the input                  |
 | `Ctrl+Shift+X`           | Screenshot the screen into the chat (`⌃⌥S` on macOS) |
 | `Ctrl+Shift+Arrow keys`  | Move up / down / left / right             |
+| `Ctrl+Shift+PageUp` / `PageDown` | Scroll the chat without clicking the overlay (`⌃⌥PageUp/PageDown` on macOS) |
 | `Ctrl+Shift+N`           | New chat                                  |
 | `Ctrl+Shift+T`           | Click-through on/off (clicks pass to the app below) |
 | `Ctrl+Shift+=` / `-`     | More / less opaque                        |
 | `Ctrl+Shift+Q`           | Quit                                      |
 | `Esc` (in the input)     | Windows: stop typing in the overlay. macOS: hide |
 
-Drag the window by its title bar. ☰ lists past chats and ⚙ opens Settings.
+Drag the window by its title bar. ☰ lists past chats and ⚙ opens Settings. To resize,
+click ⤡ in the title bar, drag the corner handle ◢, then click **Done** (or ⤡ again); the
+size is remembered. The window has no resize edges otherwise.
 
 **The app you're sharing stays active.** Clicking the overlay never activates it, so
 the meeting window doesn't flicker to "inactive". On Windows this holds while you type

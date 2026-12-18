@@ -163,6 +163,23 @@ details.tool pre { white-space: pre-wrap; max-height: 180px; overflow-y: auto; m
 .msg-shots:first-child { margin-top: 0; }
 .msg-shots img { max-width: 100%; max-height: 180px; border-radius: 6px; display: block; }
 
+/* resize mode (⤡): a corner handle and a "Done" bar; no resize edges otherwise */
+#resize-grip, #resize-bar { display: none; }
+#app.resizing { border: 1px dashed var(--accent); }
+#app.resizing #resize-grip {
+  display: block; position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; z-index: 20;
+  background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
+  border-bottom-right-radius: 12px; touch-action: none;
+}
+#app.resizing #resize-bar {
+  display: flex; align-items: center; gap: 8px; position: absolute; left: 0; right: 0; bottom: 0;
+  z-index: 19; padding: 8px 36px 8px 12px; background: rgba(14, 14, 18, 0.95);
+  border-top: 1px solid var(--border); color: var(--muted); font-size: 12px;
+}
+#resize-bar span { flex: 1; }
+#resize-done { color: var(--accent); }
+#btn-resize.active { color: var(--accent); }
+
 /* typing mode: your keys go to the overlay (Esc or a click outside to leave) */
 #app.typing { border-color: rgba(124, 140, 255, 0.55); }
 #send { color: var(--accent); font-size: 15px; }

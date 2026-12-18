@@ -469,6 +469,45 @@ titlebar.addEventListener('pointerup', endDrag);
 titlebar.addEventListener('lostpointercapture', endDrag);
 titlebar.addEventListener('dblclick', (e) => e.preventDefault());
 
+// ---------- resize (⤡ button, then drag the corner handle) ----------
+const grip = $('resize-grip');
+let resizing = null;
+function setResizeMode(on) {
+  els.app.classList.toggle('resizing', on);
+  $('btn-resize').classList.toggle('active', on);
+}
+$('btn-resize').onclick = () => setResizeMode(!els.app.classList.contains('resizing'));
+$('resize-done').onclick = () => setResizeMode(false);
+grip.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  resizing = { x: e.screenX, y: e.screenY, id: e.pointerId };
+  grip.setPointerCapture(e.pointerId);
+  window.overlay.resizeStart();
+});
+grip.addEventListener('pointermove', (e) => {
+  if (resizing && e.pointerId === resizing.id) window.overlay.resizeMove(e.screenX - resizing.x, e.screenY - resizing.y);
+});
+const endResize = () => { if (resizing) { resizing = null; window.overlay.resizeEnd(); } };
+grip.addEventListener('pointerup', endResize);
+grip.addEventListener('lostpointercapture', endResize);
+
+// ---------- scrolling without focus (Ctrl+Shift+PageUp / PageDown) ----------
+// Scrolls whatever is open: settings, the chat list, or the conversation.
+function scrollPanel(dir) {
+  const panel = !settingsEl.classList.contains('hidden') ? settingsEl
+    : !els.sidebar.classList.contains('hidden') ? els.sidebar
+    : els.messages;
+  panel.scrollBy({ top: dir * Math.max(80, panel.clientHeight * 0.8), behavior: 'smooth' });
+}
+window.overlay.on('scroll', scrollPanel);
+// While typing in the message box, PageUp / PageDown scroll the conversation too.
+els.input.addEventListener('keydown', (e) => {
+  if (e.key === 'PageUp' || e.key === 'PageDown') {
+    e.preventDefault();
+    scrollPanel(e.key === 'PageUp' ? -1 : 1);
+  }
+});
+
 window.overlay.on('focus-input', () => { lastField = els.input; els.input.focus(); });
 window.overlay.on('new-chat', newChat);
 window.overlay.on('click-through', (on) => els.app.classList.toggle('click-through', on));

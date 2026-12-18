@@ -10,8 +10,11 @@ contextBridge.exposeInMainWorld('overlay', {
   dragStart: () => ipcRenderer.send('drag-start'),
   dragMove: (dx, dy) => ipcRenderer.send('drag-move', dx, dy),
   dragEnd: () => ipcRenderer.send('drag-end'),
+  resizeStart: () => ipcRenderer.send('resize-start'),
+  resizeMove: (dx, dy) => ipcRenderer.send('resize-move', dx, dy),
+  resizeEnd: () => ipcRenderer.send('resize-end'),
   on: (channel, fn) => {
-    const allowed = ['focus-input', 'new-chat', 'click-through', 'opacity', 'open-settings', 'toggle-meeting', 'typing-mode', 'screenshot'];
+    const allowed = ['focus-input', 'new-chat', 'click-through', 'opacity', 'open-settings', 'toggle-meeting', 'typing-mode', 'screenshot', 'scroll'];
     if (allowed.includes(channel)) ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },
 });
